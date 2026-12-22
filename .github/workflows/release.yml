@@ -6,36 +6,33 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
+  browser:
+    uses: ./.github/workflows/e2e.yml
   publish:
+    needs: [validate, browser]
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     environment: npm
     steps:
-      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Check tag
-        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
       - name: Check npm
-        run: npx --yes semver@7 --range '>=11.5.1' "$(npm --version)"
-      - name: Install
-        run: npm ci
-      - name: Lint
-        run: npm run lint -- --max-warnings 0
-      - name: Test
-        run: npm test
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Build
-        run: npm run build
-      - name: Publish
-        run: npm publish
+        run: test "$(printf '%s\n' 11.5.1 "$(npm --version)" | sort -V | head -n 1)" = 11.5.1
+      - name: Publish the tested archive
+        run: npm publish "./expo-apple-sign-in-${GITHUB_REF_NAME#v}.tgz" --ignore-scripts

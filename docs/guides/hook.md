@@ -14,11 +14,13 @@ The `options` object accepts the same fields as [`AppleAuth.configure`](/guides/
 |---|---|---|---|
 | `clientId` | `string` | none | Services ID. Required on Android and web, ignored on iOS. |
 | `redirectUri` | `string` | none | HTTPS redirect URI registered for the Services ID. Required on Android and web, ignored on iOS. |
-| `scopes` | `AppleScope[]` | `['name', 'email']` | Default scopes for sign-ins started by the hook. |
+| `scopes` | `AppleScope[]` | `['name', 'email']` | Shared defaults for later sign-ins, including calls outside this hook. |
 | `webMode` | `'popup' \| 'redirect' \| 'auto'` | `'popup'` | Web only. How web sign-in reaches Apple. `'redirect'` and `'auto'` need a server route that answers Apple's POST. See [Web](/setup/web#choose-a-web-mode). |
 | `treatCancelAsError` | `boolean` | `false` | When `true`, a cancel is stored in `error` and thrown like any other failure. |
 
-When any of `clientId`, `redirectUri`, `scopes`, or `webMode` is set, an effect passes the four options to `AppleAuth.configure`. `configure` skips `undefined` values, so an option you leave out of the hook keeps the value from an earlier `configure` call. The effect compares `scopes` by value, so an inline array such as `scopes: ['name', 'email']` does not trigger a new `configure` call on every render.
+The hook passes the configuration fields you set to `AppleAuth.configure` in an effect. They become defaults for the whole app and stay in effect after the component unmounts. Omit a field to keep its previous value. Two arrays with the same scopes in the same order count as the same setting.
+
+If only one screen needs different scopes, pass them to `signIn({ scopes: ['email'] })` for that call.
 
 ## Returned values
 
@@ -27,26 +29,32 @@ When any of `clientId`, `redirectUri`, `scopes`, or `webMode` is set, an effect 
 | Field | Type | Description |
 |---|---|---|
 | `signIn` | `(options?: AppleSignInOptions) => Promise<AppleCredential \| null>` | Starts the flow and passes `options` to `AppleAuth.signIn`. Resolves with the credential, or with `null` when the person cancels. |
-| `signOut` | `() => Promise<void>` | Clears the in-memory credential and the error. Apple has no sign-out API, so end your own session as well. |
-| `credential` | `AppleCredential \| null` | Last successful credential. Starts from `AppleAuth.getCurrentCredential()`. |
-| `isLoading` | `boolean` | `true` while a sign-in runs. |
+| `signOut` | `() => Promise<void>` | Clears the shared credential, this hook’s error, and any unread web redirect result. End your own session separately. |
+| `credential` | `AppleCredential \| null` | Tracks the last successful sign-in, including calls from other hooks and `AppleAuth.signIn()`. |
+| `isLoading` | `boolean` | Stays `true` until every sign-in started by this hook has settled. |
 | `error` | `AppleAuthError \| null` | Last failure. Reset to `null` when the next sign-in starts. |
 | `isAvailable` | `boolean` | Result of `AppleAuth.isAvailable()`. It is `false` until the check resolves after the first render, and stays `false` when the check fails. |
 | `isConfigured` | `boolean` | Result of `AppleAuth.isConfigured()`, kept current across `AppleAuth.configure` calls made by this hook or anywhere else in the app. |
 
-The hook's `signIn` accepts the per-call options of [`AppleAuth.signIn`](/guides/usage#sign-in): `nonce`, `state`, and `scopes`. For example, `signIn({ nonce })` sends a raw nonce that your server issued, and the library hashes it as usual.
+Every mounted hook sees the same credential and configuration. Loading and errors belong to the hook that started the call. For example, when a second screen tries to sign in while the iOS sheet is open, it gets `ERR_REQUEST_FAILED`. The first screen stays busy until the person finishes. Both see the credential if the first request succeeds.
+
+`isConfigured` checks that the two required values are present on Android and web. It cannot tell whether Apple registered the URL or whether the native module is in the build. `isAvailable` checks the platform separately.
+
+The hook accepts the same [per-call options](/guides/usage#sign-in) as `AppleAuth.signIn`. If your server issues a nonce, pass the raw value to `signIn({ nonce })`.
 
 ## Cancel behavior
 
 A dismissed Apple sheet is a normal outcome, so by default `signIn` resolves with `null`, leaves `error` as `null`, and does not throw. Check the return value before you use it.
 
-Every other failure is normalized into an [`AppleAuthError`](/guides/errors), stored in `error`, and thrown. Catch it at the call site or read it from state.
+For any other failure, `signIn` stores an [`AppleAuthError`](/guides/errors) in `error` and rejects its promise. Catch that rejection even if you render the message from state. The example below uses `.catch(() => null)` because the screen already shows the error.
 
 Set `treatCancelAsError: true` when a cancel must follow the same path as a failure. The hook then stores the cancel error (`ERR_REQUEST_CANCELED`) in `error` and throws it.
 
 ## After a web redirect
 
-With `webMode: 'redirect'` or `'auto'`, [web sign-in](/setup/web#how-redirect-sign-in-works) leaves the page for Apple and returns to it through a server route. When a component that uses the hook mounts on the page the user returns to, the hook calls its own `signIn` once and sets `credential` on success or `error` on failure. A cancel leaves `error` as `null`, unless `treatCancelAsError` is `true`. The call does not need a press. Only one `useAppleAuth` or [`AppleButton`](/guides/button#after-a-web-redirect) replays a given result, the first one to mount, and a result is delivered once.
+After a [web redirect](/setup/web#how-redirect-sign-in-works), the first mounted hook or [AppleButton](/guides/button#after-a-web-redirect) claims the response. A hook that claims it calls its own `signIn` once. Read `credential` or `error` on the new page. A cancellation leaves both empty unless `treatCancelAsError` is set.
+
+The original press handler belongs to the page that left for Apple. If you need to run an adapter when the person comes back, let the provider’s button handle the return. A hook mounted earlier can take that response first.
 
 ## Revocation
 
@@ -54,7 +62,7 @@ While the component is mounted, the hook subscribes to [`AppleAuth.addRevokeList
 
 ## Complete example
 
-The component below renders a loading indicator, an error message, and a disabled button when Sign in with Apple is not available. Errors reach the screen through the hook state, so the call site discards the thrown error.
+This screen uses the button’s `onPress` to call the hook. It disables new presses during a request and shows the error from the hook. With the default popup flow, `onSignedIn` runs in the press handler. A full-page redirect would need to handle the credential on the return page.
 
 ```tsx [SignInScreen.tsx]
 import { AppleButton, useAppleAuth } from 'expo-apple-sign-in'

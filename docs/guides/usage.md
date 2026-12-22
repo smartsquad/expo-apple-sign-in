@@ -1,6 +1,6 @@
 # Usage
 
-`AppleAuth` is the headless entry point of `expo-apple-sign-in`. It runs the Sign in with Apple flow on iOS, Android, and web through one set of calls and hands your code a credential with the identity token and the raw nonce, so you can render any interface and send the token to any backend. This page walks through the whole lifecycle in order: configure, check availability, sign in, read the credential, check its state, listen for revocation, and sign out. If you want a ready-made interface instead, see the [Apple button](/guides/button) and the [useAppleAuth hook](/guides/hook).
+Use `AppleAuth` when your screen already has a sign-in control. It returns the same credential on iOS, Android and web. You decide whether to send it to an auth provider or to your server. For a ready-made control, see [Apple button](/guides/button). For loading and error state in React, see [useAppleAuth](/guides/hook).
 
 ## Configure
 
@@ -17,7 +17,11 @@ AppleAuth.configure({
 })
 ```
 
-`configure` merges the values you pass into the stored configuration and skips `undefined` values, so you can call it again later to change a single field. `scopes` defaults to `['name', 'email']` when you never set it. `AppleAuth.getConfig()` returns a copy of the stored configuration, and `AppleAuth.isConfigured()` returns `true` on iOS and, on Android and web, only when both `clientId` and `redirectUri` are set. `webMode` applies on web only. It is `'popup'` by default, which opens Apple's page in a popup and needs no server. `'redirect'` sends the whole tab to Apple, and `'auto'` does that on phones and tablets and uses the popup elsewhere. Both need a server route at `redirectUri` that answers Apple's POST, as [Web](/setup/web#choose-a-web-mode) explains. The [Apple Developer](/setup/apple-developer), [Android](/setup/android), and [Web](/setup/web) setup pages explain where each value comes from.
+`configure` updates the fields you pass. It skips `undefined`, so a later call can change one setting without losing the others. `AppleAuth.getConfig()` returns a copy, including a separate scopes array. Defaults such as `['name', 'email']` apply when sign-in starts and may be absent from that copy.
+
+`AppleAuth.isConfigured()` always returns `true` on iOS. On Android and web it checks that `clientId` and `redirectUri` have values. It cannot confirm what you registered with Apple.
+
+The browser uses `'popup'` by default. Choose `'redirect'` to send the whole tab to Apple, or `'auto'` to do that on mobile browsers and keep the popup on desktop. Both choices need a server at `redirectUri` that can [answer Apple’s POST](/setup/web#answer-apple-s-post).
 
 ::: warning Web redirect URI
 On web, `redirectUri` must have the same origin as the page that starts the sign-in. A different origin makes the call fail with `ERR_NOT_CONFIGURED` before Apple opens. See [Troubleshooting](/reference/troubleshooting#web-redirect-uri-points-at-another-origin).
@@ -50,13 +54,12 @@ export async function signInWithApple(): Promise<TAppleCredential> {
 
   return AppleAuth.signIn({
     nonce,
-    state: 'checkout-flow',
     scopes: ['name', 'email'],
   })
 }
 ```
 
-All three options are optional.
+Call `AppleAuth.signIn()` with no arguments to use the defaults. You can override any of these values for one attempt.
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -64,7 +67,11 @@ All three options are optional.
 | `state` | `string` | generated | Opaque value that Apple echoes back. A random 16-byte hex value is generated when you omit it. |
 | `scopes` | `AppleScope[]` | configured scopes | Overrides the scopes from `configure` for this call. `'name'` and `'fullName'` request the same data. |
 
-When you omit `nonce`, the library generates one with `generateNonce()` (32 bytes from a secure random source, as 64 hex characters) and still returns it on the credential. Pass your own nonce when your server issues it and wants to check it later. The Android flow compares the returned `state` with the one it sent and fails with `ERR_INVALID_RESPONSE` when they differ.
+When you omit `nonce`, `generateNonce()` draws 32 random bytes and returns 64 hex characters. Pass your own raw nonce if your server issued one. Leave `state` out to generate a fresh value for each sign-in. If you supply it yourself, use a unique, nonempty string for each attempt.
+
+Android compares the returned state with the original and reports a mismatch as `ERR_INVALID_RESPONSE`. A full-page web redirect checks the pending state in this tab and reports a mismatch as `ERR_REQUEST_FAILED`.
+
+Scopes keep their first requested order. Asking for both `'name'` and `'fullName'` requests the name once. An empty array sends no scopes on iOS and web. Android falls back to `name email` when its scope string is empty.
 
 On iOS and Android only one sign-in runs at a time. A call made while another one is pending rejects with `ERR_REQUEST_FAILED`, and its message says that a Sign in with Apple request is already in progress. In popup mode on web, call `signIn` from a click or press handler. Browsers block popups that no user gesture opened, and a blocked Apple popup rejects with `ERR_REQUEST_FAILED` and a message that asks for a click handler. In redirect mode the promise never settles, because the page leaves for Apple, and no user gesture is needed.
 
@@ -88,9 +95,13 @@ On iOS and Android only one sign-in runs at a time. A call made while another on
 
 On iOS, `middleName`, `namePrefix`, `nameSuffix`, and `nickname` come from the full name Apple returns on the first authorization, and each one is `null` when Apple leaves that part empty. Android and web always return `null` for them, because Apple's web flow sends only the first and last name. The library reads `user.id` and `user.email` from the identity token when the platform did not return them, so both are usually filled. That decoding does not verify the signature. Your backend still has to verify the token, as described in [Backend verification](/guides/backend).
 
-::: warning Name and email arrive once
-Apple returns the name and the email only the first time a person authorizes your app. Later sign-ins return `null` for `givenName`, `familyName`, and the other name fields, and the library fills `user.email` from the identity token. The name never appears inside the identity token. Store it the moment you receive it. To receive it again while testing, remove the app from your Apple Account (on iPhone: Settings, your name, Sign in with Apple, select the app, then Delete; on other platforms: account.apple.com, Sign-In & Security, Sign in with Apple), then sign in again.
+::: warning Save the name on first approval
+Apple can supply the person’s name when they first authorize your app. Later responses usually have no name fields, and the name never appears inside the identity token. Save the parts you received and leave the stored name alone when Apple omits them.
+
+The email claim can still be present on later sign-ins, including a private relay address. Some managed accounts have no email address. Use the verified subject to identify the account. Apple explains the distinction in [Receiving a user’s identity token](https://developer.apple.com/documentation/signinwithapple/receiving-a-users-identity-token).
 :::
+
+Send the name with the sign-in request so your server can associate it with the [verified Apple identity](/guides/backend). The example omits the profile entirely when neither name is available.
 
 ```ts [lib/store-profile.ts]
 import { AppleAuth } from 'expo-apple-sign-in'
@@ -99,12 +110,17 @@ export async function signInAndStoreName(): Promise<void> {
   const credential = await AppleAuth.signIn()
   const { givenName, familyName } = credential.user
 
-  if (givenName || familyName) {
-    await fetch('https://api.example.com/profile', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appleUserId: credential.user.id, givenName, familyName }),
-    })
+  const response = await fetch('https://api.example.com/sign-in/apple', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      identityToken: credential.identityToken,
+      nonce: credential.nonce,
+      profile: givenName || familyName ? { givenName, familyName } : undefined,
+    }),
+  })
+  if (!response.ok) {
+    throw new Error('The server could not complete sign-in.')
   }
 }
 ```
@@ -172,11 +188,13 @@ export function AppleRedirectResult({ onCredential }: TAppleRedirectResultProps)
 }
 ```
 
-The same check works in an async startup function, outside React. If you use an adapter, call it instead of `AppleAuth.signIn()`, because the adapter calls `AppleAuth.signIn()` itself and receives Apple's result. The result is delivered once, and it reaches only the tab that started sign-in. A call to `signIn` or `request` returns the stored result even before `AppleAuth.configure` runs.
+A startup function outside React can use the same check. If you use an adapter, wait for the provider to load and call the adapter once. It calls `AppleAuth.signIn()` itself, so calling both would start a second request. A stored result takes precedence over new options and can arrive before `AppleAuth.configure` runs.
 
 ## Read the last credential
 
-`AppleAuth.getCurrentCredential()` returns the credential from the most recent successful sign-in, or `null`. After a web redirect it also returns the credential that came back from Apple. It lives in memory only, so it is `null` after an app restart and after `signOut()`. Persist what you need (your own session, the Apple user id) yourself.
+`AppleAuth.getCurrentCredential()` returns the last successful credential, or `null`. A cancellation or failed retry leaves the previous credential in place. After a successful web redirect you can read the credential before a handler claims the response. Reading it does not exchange the token or establish a session.
+
+The credential lives in memory and disappears after sign-out or a restart. Persist your own session and the verified Apple user ID if you need them later.
 
 ## Check the credential state
 
@@ -198,7 +216,7 @@ export async function needsAppleSignInAgain(appleUserId: string): Promise<boolea
 
 ## Listen for revocation
 
-On iOS, Apple notifies a running app when the person stops using Sign in with Apple with it, for example from the Apple Account settings. `AppleAuth.addRevokeListener(listener)` calls `listener` when that notification arrives and returns a subscription with a `remove()` method. Call `remove()` when you no longer need the listener. On Android and web the listener never fires, and `remove()` does nothing.
+On iOS, Apple notifies a running app when the person revokes the app’s access in Apple Account settings. `AppleAuth.addRevokeListener(listener)` calls `listener` when that notification arrives and returns a subscription with a `remove()` method. Call `remove()` when you no longer need the listener. On Android and web the listener never fires, and `remove()` does nothing.
 
 ```tsx [components/AppleRevokeWatcher.tsx]
 import { useEffect } from 'react'
@@ -226,7 +244,7 @@ Pass a stable `onRevoked`, for example one wrapped in `useCallback`, so the effe
 
 ## Sign out
 
-`AppleAuth.signOut()` clears the in-memory credential and nothing else. Apple has no sign-out API, so there is no Apple session to end. Sign out of your own session (Supabase, Clerk, Firebase, or your server) in the same place.
+`AppleAuth.signOut()` clears the credential in every mounted hook. On web it also discards a redirect result that has already arrived in this tab, so a component that mounts later cannot sign the user back in with that result. A sign-in still in progress can finish after sign-out. End your own session with Supabase, Clerk, Firebase, or your server as well.
 
 ```ts [lib/sign-out.ts]
 import { AppleAuth } from 'expo-apple-sign-in'

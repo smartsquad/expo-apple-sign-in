@@ -2,10 +2,7 @@ import AuthenticationServices
 import ExpoModulesCore
 import UIKit
 
-/// Runs one Sign in with Apple request at a time and resolves it with the credential or a typed exception.
-///
-/// A second `signIn` call while a request is pending throws `RequestInProgressException`, which surfaces in JavaScript as `ERR_REQUEST_FAILED`.
-/// Failures from the system map through `exceptionForAuthorizationError`.
+@MainActor
 final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
   static let shared = AppleSignInSession()
 
@@ -16,7 +13,7 @@ final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASA
   func signIn(options: SignInOptions) async throws -> AppleCredentialRecord {
     try await withCheckedThrowingContinuation { continuation in
       if self.continuation != nil {
-        continuation.resume(throwing: RequestInProgressException())
+        continuation.resume(throwing: AppleSignInError.failed("A Sign in with Apple request is already in progress"))
         return
       }
       self.continuation = continuation
@@ -26,13 +23,13 @@ final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASA
 
   private func start(options: SignInOptions) {
     guard let window = Self.keyWindow() else {
-      finish(error: WindowUnavailableException())
+      finish(.failure(AppleSignInError.failed("Couldn't present Sign in with Apple because no active window is available")))
       return
     }
     presentationWindow = window
 
     let request = ASAuthorizationAppleIDProvider().createRequest()
-    request.requestedScopes = scopes(from: options.scopes)
+    request.requestedScopes = options.requestedScopes
     request.requestedOperation = .operationLogin
     request.nonce = options.nonce
     request.state = options.state
@@ -45,8 +42,9 @@ final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASA
   }
 
   func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+    guard controller === self.controller else { return }
     guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
-      finish(error: InvalidResponseException())
+      finish(.failure(AppleSignInError.authorization(.invalidResponse)))
       return
     }
 
@@ -63,50 +61,24 @@ final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASA
     record.nickname = credential.fullName?.nickname
     record.state = credential.state
     record.realUserStatus = realUserStatus(credential.realUserStatus)
-    finish(value: record)
+    finish(.success(record))
   }
 
   func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-    if let error = error as? ASAuthorizationError {
-      finish(error: exceptionForAuthorizationError(error))
-    } else {
-      finish(error: RequestUnknownException())
-    }
+    guard controller === self.controller else { return }
+    finish(.failure(AppleSignInError.from(error)))
   }
 
   func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
     presentationWindow ?? UIWindow()
   }
 
-  private func finish(value: AppleCredentialRecord) {
+  private func finish(_ result: Result<AppleCredentialRecord, Error>) {
     let pending = continuation
-    clear()
-    pending?.resume(returning: value)
-  }
-
-  private func finish(error: Error) {
-    let pending = continuation
-    clear()
-    pending?.resume(throwing: error)
-  }
-
-  private func clear() {
     continuation = nil
     controller = nil
     presentationWindow = nil
-  }
-
-  private func scopes(from values: [String]) -> [ASAuthorization.Scope] {
-    values.compactMap { value in
-      switch value {
-      case "email":
-        return .email
-      case "name", "fullName":
-        return .fullName
-      default:
-        return nil
-      }
-    }
+    pending?.resume(with: result)
   }
 
   private func string(from data: Data?) -> String? {
@@ -128,10 +100,7 @@ final class AppleSignInSession: NSObject, ASAuthorizationControllerDelegate, ASA
   }
 
   private static func keyWindow() -> UIWindow? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    if let key = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
-      return key
-    }
-    return scenes.flatMap({ $0.windows }).first
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+    return windows.first(where: { $0.isKeyWindow }) ?? windows.first
   }
 }

@@ -51,11 +51,10 @@ export type TAppleAuthConfig = {
 export type TAppleSignInOptions = {
   /**
    * Raw (unhashed) nonce. The library hashes it with SHA-256 before sending
-   * it to Apple, and returns the same raw value on the credential so Supabase,
-   * Clerk, and Firebase can verify the identity token.
+   * it to Apple, then returns the raw value for Supabase, Firebase or your own server.
    */
   nonce?: string
-  /** Opaque value echoed back by Apple. Generated when omitted. */
+  /** Unique, nonempty value echoed back by Apple. Generated when omitted. */
   state?: string
   /** Overrides the scopes from {@link AppleAuth.configure}. */
   scopes?: TAppleScope[]
@@ -187,64 +186,27 @@ export type TExpoAppleSignInNativeModule = {
   addListener?: (eventName: 'credentialRevoked', listener: () => void) => TAppleEventSubscription
 }
 
-/** Public aliases so the package API matches Apple terminology. */
+// MARK: - Public aliases
 
-/** Alias of {@link TAppleScope}. */
-export type AppleScope = TAppleScope
-
-/** Alias of {@link TAppleButtonStyle}. */
-export type AppleButtonStyle = TAppleButtonStyle
-
-/** Alias of {@link TAppleButtonType}. */
-export type AppleButtonType = TAppleButtonType
-
-/** Alias of {@link TAppleRealUserStatus}. */
-export type AppleRealUserStatus = TAppleRealUserStatus
-
-/** Alias of {@link TAppleCredentialState}. */
-export type AppleCredentialState = TAppleCredentialState
-
-/** Alias of {@link TAppleWebMode}. */
-export type AppleWebMode = TAppleWebMode
-
-/** Alias of {@link TAppleAuthConfig}. */
-export type AppleAuthConfig = TAppleAuthConfig
-
-/** Alias of {@link TAppleSignInOptions}. */
-export type AppleSignInOptions = TAppleSignInOptions
-
-/** Alias of {@link TAppleUser}. */
-export type AppleUser = TAppleUser
-
-/** Alias of {@link TAppleCredential}. */
-export type AppleCredential = TAppleCredential
-
-/** Alias of {@link TNativeSignInParams}. */
-export type NativeSignInParams = TNativeSignInParams
-
-/** Alias of {@link TNativeSignInResult}. */
-export type NativeSignInResult = TNativeSignInResult
-
-/** Alias of {@link TAppleAuthSuccessResponse}. */
-export type AppleAuthSuccessResponse = TAppleAuthSuccessResponse
-
-/** Alias of {@link TAppleAuthCancelledResponse}. */
-export type AppleAuthCancelledResponse = TAppleAuthCancelledResponse
-
-/** Alias of {@link TAppleAuthErrorResponse}. */
-export type AppleAuthErrorResponse = TAppleAuthErrorResponse
-
-/** Alias of {@link TAppleAuthResponse}. */
-export type AppleAuthResponse = TAppleAuthResponse
-
-/** Alias of {@link TUseAppleAuthOptions}. */
-export type UseAppleAuthOptions = TUseAppleAuthOptions
-
-/** Alias of {@link TUseAppleAuthResult}. */
-export type UseAppleAuthResult = TUseAppleAuthResult
-
-/** Alias of {@link TAppleEventSubscription}. */
-export type AppleEventSubscription = TAppleEventSubscription
-
-/** Alias of {@link TExpoAppleSignInNativeModule}. */
-export type ExpoAppleSignInNativeModule = TExpoAppleSignInNativeModule
+export type {
+  TAppleScope as AppleScope,
+  TAppleButtonStyle as AppleButtonStyle,
+  TAppleButtonType as AppleButtonType,
+  TAppleRealUserStatus as AppleRealUserStatus,
+  TAppleCredentialState as AppleCredentialState,
+  TAppleWebMode as AppleWebMode,
+  TAppleAuthConfig as AppleAuthConfig,
+  TAppleSignInOptions as AppleSignInOptions,
+  TAppleUser as AppleUser,
+  TAppleCredential as AppleCredential,
+  TNativeSignInParams as NativeSignInParams,
+  TNativeSignInResult as NativeSignInResult,
+  TAppleAuthSuccessResponse as AppleAuthSuccessResponse,
+  TAppleAuthCancelledResponse as AppleAuthCancelledResponse,
+  TAppleAuthErrorResponse as AppleAuthErrorResponse,
+  TAppleAuthResponse as AppleAuthResponse,
+  TUseAppleAuthOptions as UseAppleAuthOptions,
+  TUseAppleAuthResult as UseAppleAuthResult,
+  TAppleEventSubscription as AppleEventSubscription,
+  TExpoAppleSignInNativeModule as ExpoAppleSignInNativeModule,
+}

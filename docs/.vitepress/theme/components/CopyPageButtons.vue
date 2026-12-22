@@ -23,74 +23,39 @@ const EGrokIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" f
 
 const isOpen = ref(false)
 const dropdownContainer = ref<HTMLElement | undefined>()
-const isRendered = ref(false)
-const dropdownMenu = ref<HTMLElement | undefined>()
 
-const { aiProviders, copied, copyAsMarkdown, downloadMarkdown, downloaded, openInAI, viewAsMarkdown } =
-  useCopyOrDownloadAsMarkdownButtons({
-    aiProviders: [EGrok, ...defaultAiProviders],
-  })
+const {
+  aiProviders,
+  copied,
+  copyAsMarkdown,
+  downloadMarkdown,
+  downloaded,
+  openInAI,
+  viewAsMarkdown,
+} = useCopyOrDownloadAsMarkdownButtons({
+  aiProviders: [EGrok, ...defaultAiProviders],
+})
 
-const grokProvider = aiProviders.find((provider) => provider.name === 'Grok')
-const otherProviders = aiProviders.filter((provider) => provider.name !== 'Grok')
-
-const aiProviderIcons: Record<string, string> = {
+const EProviderIcons: Record<string, string> = {
   Grok: EGrokIcon,
   ChatGPT: iconChatGPT,
   Claude: iconClaude,
 }
+const actions = aiProviders.map((provider) => ({
+  label: 'Open in ' + provider.name,
+  icon: EProviderIcons[provider.name] ?? iconExternal,
+  run: () => openInAI(provider),
+}))
+actions.splice(1, 0, { label: 'View as Markdown', icon: iconMarkdown, run: viewAsMarkdown })
 
-function closeDropdown(): void {
-  if (!isOpen.value) {
-    isRendered.value = false
-    return
-  }
-  isOpen.value = false
-  const el = dropdownMenu.value
-  if (!el) {
-    isRendered.value = false
-    return
-  }
-  const onEnd = (): void => {
-    isRendered.value = false
-    el.removeEventListener('transitionend', onEnd)
-  }
-  el.addEventListener('transitionend', onEnd)
-}
-
-function toggleDropdown(): void {
-  if (isOpen.value) {
-    closeDropdown()
-  } else {
-    isRendered.value = true
-    requestAnimationFrame(() => {
-      isOpen.value = true
-    })
-  }
-}
-
-function resolveProviderIcon(provider: MarkdownAiProvider): string {
-  return aiProviderIcons[provider.name] ?? iconExternal
-}
-
-async function handleCopyAsMarkdown(): Promise<void> {
+async function copyPage(): Promise<void> {
   await copyAsMarkdown()
-  closeDropdown()
-}
-
-function handleViewAsMarkdown(): void {
-  viewAsMarkdown()
-  closeDropdown()
-}
-
-function handleOpenInAI(provider: MarkdownAiProvider): void {
-  openInAI(provider)
-  closeDropdown()
+  isOpen.value = false
 }
 
 function handleClickOutside(event: MouseEvent): void {
   if (dropdownContainer.value && !dropdownContainer.value.contains(event.target as Node)) {
-    closeDropdown()
+    isOpen.value = false
   }
 }
 
@@ -101,47 +66,38 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 <template>
   <div class="markdown-copy-buttons">
     <div class="markdown-copy-buttons-inner">
-      <div class="dropdown-container" ref="dropdownContainer">
+      <div class="dropdown-container" ref="dropdownContainer" @keydown.esc="isOpen = false">
         <div class="dropdown-trigger">
-          <button class="copy-page" @click="handleCopyAsMarkdown">
+          <button class="copy-page" @click="copyPage">
             <span v-html="copied ? iconCheck : iconCopy" class="icon"></span>
             <span class="label">
               {{ copied ? 'Copied' : 'Copy page' }}
             </span>
           </button>
           <span class="divider"></span>
-          <button class="chevron-wrapper" @click.stop="toggleDropdown">
+          <button
+            class="chevron-wrapper"
+            aria-label="Page actions"
+            :aria-expanded="isOpen"
+            @click.stop="isOpen = !isOpen">
             <span v-html="iconChevron" class="icon chevron" :class="{ open: isOpen }"></span>
           </button>
         </div>
-        <div v-if="isRendered" ref="dropdownMenu" class="dropdown-menu" :class="{ open: isOpen }">
-          <button
-            v-if="grokProvider"
-            class="dropdown-item"
-            @click="handleOpenInAI(grokProvider)"
-          >
-            <span v-html="resolveProviderIcon(grokProvider)" class="icon"></span>
-            Open in Grok
-            <span v-html="iconExternal" class="icon external"></span>
-          </button>
-          <button class="dropdown-item" @click="handleViewAsMarkdown">
-            <span v-html="iconMarkdown" class="icon"></span>
-            View as Markdown
-            <span v-html="iconExternal" class="icon external"></span>
-          </button>
-          <button
-            v-for="provider in otherProviders"
-            :key="provider.name"
-            class="dropdown-item"
-            @click="handleOpenInAI(provider)"
-          >
-            <span v-html="resolveProviderIcon(provider)" class="icon"></span>
-            Open in {{ provider.name }}
-            <span v-html="iconExternal" class="icon external"></span>
-          </button>
-        </div>
+        <Transition name="menu">
+          <div v-if="isOpen" class="dropdown-menu" @click="isOpen = false">
+            <button
+              v-for="action in actions"
+              :key="action.label"
+              class="dropdown-item"
+              @click="action.run">
+              <span v-html="action.icon" class="icon"></span>
+              {{ action.label }}
+              <span v-html="iconExternal" class="icon external"></span>
+            </button>
+          </div>
+        </Transition>
       </div>
-      <button class="download-btn" @click="downloadMarkdown">
+      <button class="download-btn" aria-label="Download as Markdown" @click="downloadMarkdown">
         <span v-html="downloaded ? iconCheck : iconDownload" class="icon"></span>
       </button>
     </div>
@@ -178,18 +134,20 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
   overflow: hidden;
 }
 
-.copy-page {
+.copy-page,
+.chevron-wrapper,
+.dropdown-item,
+.download-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
   cursor: pointer;
-  white-space: nowrap;
   background: transparent;
   border: none;
 }
 
-.label {
+.copy-page {
+  gap: 8px;
+  padding: 8px 16px;
   white-space: nowrap;
 }
 
@@ -202,13 +160,8 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 }
 
 .chevron-wrapper {
-  display: flex;
-  align-items: center;
   justify-content: center;
   padding: 0 12px;
-  cursor: pointer;
-  background: transparent;
-  border: none;
 }
 
 .dropdown-menu {
@@ -221,29 +174,22 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
   border-radius: 8px;
   overflow: hidden;
   z-index: 100;
+}
+
+.menu-enter-from,
+.menu-leave-to {
   opacity: 0;
   transform: translateY(-6px) scale(0.96);
   pointer-events: none;
 }
 
-.dropdown-menu.open {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  pointer-events: auto;
-}
-
 .dropdown-item {
   position: relative;
   width: 100%;
-  display: flex;
-  align-items: center;
   gap: 10px;
   padding: 10px 16px;
-  background: transparent;
-  border: none;
   color: var(--vp-c-text-1);
   font-size: 14px;
-  cursor: pointer;
   text-align: left;
 }
 
@@ -253,14 +199,10 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 }
 
 .download-btn {
-  display: flex;
-  align-items: center;
   padding: 8px 12px;
-  background: transparent;
   border: 1px solid var(--vp-c-divider);
   border-radius: 6px;
   color: var(--vp-c-text-1);
-  cursor: pointer;
 }
 
 .icon {
@@ -278,7 +220,8 @@ onUnmounted(() => document.removeEventListener('click', handleClickOutside))
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .dropdown-menu {
+  .menu-enter-active,
+  .menu-leave-active {
     transition:
       opacity 0.18s cubic-bezier(0.4, 0, 0.2, 1),
       transform 0.18s cubic-bezier(0.4, 0, 0.2, 1);

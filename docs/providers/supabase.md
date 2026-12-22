@@ -1,8 +1,8 @@
 # Supabase
 
-Supabase accepts an Apple identity token directly through `signInWithIdToken`, so the app needs no browser redirect and no Supabase-side OAuth secret. This page covers the dashboard setting that makes Supabase accept your tokens, the two ways to call `signInWithIdToken` from `expo-apple-sign-in` (the `signInWithSupabase` adapter and a manual call), and how to keep the user's name, which Apple sends only once. The flow is identical on iOS, Android, and web.
+Once Apple returns a credential, Supabase can [exchange the identity token for a session](https://supabase.com/docs/reference/javascript/auth-signinwithidtoken). The exchange is the same on iOS, Android and web. On web, your choice of [popup or redirect](/setup/web#choose-a-web-mode) still determines how the browser gets the credential from Apple.
 
-Supabase's own Expo guide uses `expo-apple-authentication` on iOS and a browser-based OAuth flow on Android. With `expo-apple-sign-in` the app obtains an identity token natively on all three platforms and hands it to the same Supabase call, so there is one code path to maintain.
+Two failures can look like a successful sign-in on the device. Supabase can reject a token if you left an app identifier out of the dashboard, and a profile update can fail after Supabase has created the session. The example below handles each result separately.
 
 ## Configure the Supabase dashboard
 
@@ -17,7 +17,7 @@ Sign-in with a token needs no OAuth secret. The `.p8` key and the secret derived
 
 ## Install the client
 
-Add `expo-apple-sign-in` as described in [Installation](/getting-started/installation), then add the Supabase client.
+Add `expo-apple-sign-in` as described in [Installation](/getting-started/installation), then add the Supabase client. If you’re on an older Node release, check `node --version` first. [Supabase JS 2.120.1](https://www.npmjs.com/package/@supabase/supabase-js/v/2.120.1) requires Node 22 or later.
 
 ::: code-group
 
@@ -68,8 +68,10 @@ import { supabase } from '../lib/supabase'
 
 export function AppleSignIn(): ReactElement {
   const [message, setMessage] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
 
   const handlePress = async (): Promise<void> => {
+    setPending(true)
     setMessage(null)
     try {
       const { credential, data } = await signInWithSupabase(supabase)
@@ -83,20 +85,25 @@ export function AppleSignIn(): ReactElement {
       const { givenName, familyName } = credential.user
       if (givenName || familyName) {
         const fullName = [givenName, familyName].filter(Boolean).join(' ')
-        await supabase.auth.updateUser({
+        const { error: profileError } = await supabase.auth.updateUser({
           data: { full_name: fullName, given_name: givenName, family_name: familyName },
         })
+        if (profileError) {
+          setMessage('You signed in, but we couldn’t save your name.')
+        }
       }
     } catch (error) {
       if (!isCancelledError(error)) {
         setMessage(error instanceof Error ? error.message : 'Sign in with Apple failed.')
       }
+    } finally {
+      setPending(false)
     }
   }
 
   return (
     <View>
-      <AppleButton onPress={handlePress} />
+      <AppleButton onPress={handlePress} disabled={pending} />
       {message ? <Text>{message}</Text> : null}
     </View>
   )
@@ -119,21 +126,34 @@ import { supabase } from '../lib/supabase'
 
 export function AppleSignInManual(): ReactElement {
   const [message, setMessage] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
 
   const handleSuccess = async (credential: TAppleCredential): Promise<void> => {
-    const { error } = await supabase.auth.signInWithIdToken({
-      provider: 'apple',
-      token: credential.identityToken,
-      nonce: credential.nonce,
-    })
-    if (error) {
-      setMessage(error.message)
+    setPending(true)
+    setMessage(null)
+    try {
+      const { error } = await supabase.auth.signInWithIdToken({
+        provider: 'apple',
+        token: credential.identityToken,
+        nonce: credential.nonce,
+      })
+      if (error) {
+        setMessage(error.message)
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Supabase sign-in failed.')
+    } finally {
+      setPending(false)
     }
   }
 
   return (
     <View>
-      <AppleButton onSuccess={handleSuccess} onError={(error) => setMessage(error.message)} />
+      <AppleButton
+        disabled={pending}
+        onSuccess={handleSuccess}
+        onError={(error) => setMessage(error.message)}
+      />
       {message ? <Text>{message}</Text> : null}
     </View>
   )
@@ -150,7 +170,7 @@ export function AppleSignInManual(): ReactElement {
 
 Apple returns the full name only the first time a person authorizes your app, and never inside the identity token. `credential.user.givenName` and `credential.user.familyName` are `null` on every later sign-in, so save them in the same call chain that created the session. The adapter sample above does that with `supabase.auth.updateUser`, which writes `full_name`, `given_name`, and `family_name` to the user's metadata. The email, which can be a private relay address, is already part of the Supabase user created from the token.
 
-Apple's name and email facts are explained in [Usage](/guides/usage#what-the-credential-contains).
+If the profile update fails, keep the name until you can retry it. A later sign-in may supply only an [email address from the identity token](/guides/usage#what-the-credential-contains).
 
 ## Web redirect mode
 

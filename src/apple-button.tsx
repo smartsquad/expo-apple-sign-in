@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Platform,
@@ -12,10 +12,12 @@ import {
   type ViewStyle,
 } from 'react-native'
 
-import { AppleAuth, claimWebRedirectReplay } from './apple-auth'
+import { AppleAuth } from './apple-auth'
 import { AppleLogo } from './apple-logo'
+import { APPLE_BUTTON_HEIGHT, EButtonLabels, buttonAppearance } from './button-appearance'
 import { isCancelledError, normalizeAppleError, type AppleAuthError } from './errors'
 import type { TAppleButtonStyle, TAppleButtonType, TAppleCredential } from './types'
+import { useWebRedirectReplay } from './use-apple-auth'
 
 /**
  * Props for {@link AppleButton}. Other `Pressable` props, such as `testID`, pass through to the
@@ -61,21 +63,14 @@ export interface IAppleButtonProps extends Omit<
 /** Alias of {@link IAppleButtonProps}. */
 export type AppleButtonProps = IAppleButtonProps
 
-const ELabels: Record<TAppleButtonType, string> = {
-  signIn: 'Sign in with Apple',
-  continue: 'Continue with Apple',
-  signUp: 'Sign up with Apple',
-}
-
-/** Default {@link AppleButton} height. */
-export const APPLE_BUTTON_HEIGHT = 48
+export { APPLE_BUTTON_HEIGHT }
 
 /**
  * Sign in with Apple button with the HIG labels and colors on iOS, Android, and web. Pressing it
  * runs `AppleAuth.signIn()`, shows a spinner while it runs, and reports the outcome through
  * `onSuccess`, `onCancel`, or `onError`. Passing `onPress` replaces the built-in sign-in. After a
- * web redirect returns to the page, the button runs its handler again on mount, so `onSuccess`
- * fires, or `onPress` (and an adapter inside it) receives Apple's result.
+ * web redirect, the first mounted button or hook handles the result. A disabled button still
+ * delivers this result. Mount it when your provider is ready.
  */
 export function AppleButton({
   onPress,
@@ -93,18 +88,27 @@ export function AppleButton({
   textStyle,
   children,
   accessibilityLabel,
-  accessibilityHint,
+  accessibilityState,
   ...rest
 }: IAppleButtonProps) {
   const [busy, setBusy] = useState(false)
-  const palette = useMemo(() => paletteFor(buttonStyle), [buttonStyle])
-  const title = label ?? ELabels[buttonType]
+  const inFlight = useRef(false)
+  const { background, foreground, outline, markSize, fontSize } = buttonAppearance(
+    buttonStyle,
+    height
+  )
+  const inactive = disabled || busy
+  const title = label ?? EButtonLabels[buttonType]
 
   const runSignIn = useCallback(async () => {
     if (onPress) {
-      onPress()
+      return onPress()
+    }
+    // A second press can arrive before React commits the disabled state.
+    if (inFlight.current) {
       return
     }
+    inFlight.current = true
     setBusy(true)
     try {
       const credential = await AppleAuth.signIn()
@@ -117,47 +121,30 @@ export function AppleButton({
       }
       onError?.(normalized)
     } finally {
+      inFlight.current = false
       setBusy(false)
     }
   }, [onCancel, onError, onPress, onSuccess])
 
-  const runSignInRef = useRef(runSignIn)
-
-  useEffect(() => {
-    runSignInRef.current = runSignIn
-  })
-
-  useEffect(() => {
-    if (Platform.OS === 'web' && claimWebRedirectReplay()) {
-      runSignInRef.current()
-    }
-  }, [])
-
-  const handlePress = useCallback(async () => {
-    if (disabled || busy) {
-      return
-    }
-    await runSignIn()
-  }, [busy, disabled, runSignIn])
+  useWebRedirectReplay(runSignIn)
 
   return (
     <Pressable
       {...rest}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityHint={accessibilityHint}
-      accessibilityState={{ disabled: disabled || busy, busy }}
-      disabled={disabled || busy}
-      onPress={handlePress}
+      accessibilityState={{ ...accessibilityState, disabled: inactive, busy }}
+      disabled={inactive}
+      onPress={inactive ? undefined : runSignIn}
       style={({ pressed }) => [
         styles.base,
         {
           height,
           width,
           borderRadius: cornerRadius,
-          backgroundColor: palette.background,
-          borderColor: palette.border,
-          borderWidth: palette.borderWidth,
+          backgroundColor: background,
+          borderColor: '#000000',
+          borderWidth: outline ? StyleSheet.hairlineWidth * 2 : 0,
           opacity: disabled ? 0.5 : pressed ? 0.86 : 1,
         },
         style,
@@ -167,41 +154,19 @@ export function AppleButton({
       ) : (
         <View style={styles.row}>
           {busy ? (
-            <ActivityIndicator color={palette.foreground} size="small" />
+            <ActivityIndicator color={foreground} size="small" />
           ) : (
-            <AppleLogo color={palette.foreground} size={Math.round(height * 0.38)} />
+            <AppleLogo color={foreground} size={markSize} />
           )}
           <Text
             numberOfLines={1}
-            style={[
-              styles.label,
-              {
-                color: palette.foreground,
-                fontSize: height >= 52 ? 19 : 17,
-              },
-              textStyle,
-            ]}>
+            style={[styles.label, { color: foreground, fontSize }, textStyle]}>
             {title}
           </Text>
         </View>
       )}
     </Pressable>
   )
-}
-
-function paletteFor(style: TAppleButtonStyle) {
-  if (style === 'white') {
-    return { background: '#ffffff', foreground: '#000000', border: '#000000', borderWidth: 0 }
-  }
-  if (style === 'whiteOutline') {
-    return {
-      background: '#ffffff',
-      foreground: '#000000',
-      border: '#000000',
-      borderWidth: StyleSheet.hairlineWidth * 2,
-    }
-  }
-  return { background: '#000000', foreground: '#ffffff', border: '#000000', borderWidth: 0 }
 }
 
 const styles = StyleSheet.create({

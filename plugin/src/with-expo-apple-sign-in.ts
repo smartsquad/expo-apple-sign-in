@@ -1,40 +1,34 @@
-import { createRunOncePlugin, withEntitlementsPlist, withInfoPlist } from 'expo/config-plugins'
 import type { ConfigPlugin } from 'expo/config-plugins'
 
 const pkg: { name: string; version: string } = require('../../package.json')
 
-const withAppleSignInEntitlement: ConfigPlugin = (config) => {
-  return withEntitlementsPlist(config, (mod) => {
-    mod.modResults['com.apple.developer.applesignin'] = ['Default']
-
-    return mod
-  })
-}
-
-const withMixedLocalizations: ConfigPlugin = (config) => {
-  return withInfoPlist(config, (mod) => {
-    mod.modResults.CFBundleAllowMixedLocalizations =
-      mod.modResults.CFBundleAllowMixedLocalizations ?? true
-
-    return mod
-  })
-}
-
 /**
- * Configures the iOS project for Sign in with Apple.
- *
- * Adds the `com.apple.developer.applesignin` entitlement with the `Default` value and sets
- * `CFBundleAllowMixedLocalizations` to `true` unless the app already defines it, so the system
- * Sign in with Apple sheet follows the device language.
- *
- * The plugin does not set `ios.usesAppleSignIn`. That key only feeds the fallback plugin that
- * `@expo/prebuild-config` registers for `expo-apple-authentication`, and that fallback warns when
- * the package is missing.
- *
- * The plugin takes no options. Android and web need no native config.
+ * Resolve Expo from the consuming app first. A symlinked library can live outside
+ * the app's node_modules tree, with no Expo installation of its own.
  */
 const withExpoAppleSignIn: ConfigPlugin = (config) => {
-  return withMixedLocalizations(withAppleSignInEntitlement(config))
+  const plugins = require.resolve('expo/config-plugins', {
+    paths: [config._internal?.projectRoot ?? process.cwd(), __dirname],
+  })
+  const { createRunOncePlugin, withEntitlementsPlist, withInfoPlist } = require(
+    plugins
+  ) as typeof import('expo/config-plugins')
+
+  const apply: ConfigPlugin = (app) => {
+    const entitled = withEntitlementsPlist(app, (mod) => {
+      mod.modResults['com.apple.developer.applesignin'] = ['Default']
+
+      return mod
+    })
+
+    return withInfoPlist(entitled, (mod) => {
+      mod.modResults.CFBundleAllowMixedLocalizations ??= true
+
+      return mod
+    })
+  }
+
+  return createRunOncePlugin(apply, pkg.name, pkg.version)(config)
 }
 
-export default createRunOncePlugin(withExpoAppleSignIn, pkg.name, pkg.version)
+export default withExpoAppleSignIn

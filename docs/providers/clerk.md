@@ -1,6 +1,8 @@
 # Clerk
 
-Clerk can create a session from an Apple identity token through its `oauth_token_apple` strategy. The `signInWithClerk` adapter in `expo-apple-sign-in` gets that token from `AppleAuth.signIn()`, sends it to Clerk through the `signIn` and `signUp` objects you pass in, and activates the resulting session. This page covers the install, the Clerk dashboard settings, a complete component, and the transfer step that returning users depend on. It targets iOS, which is the platform Clerk documents for this strategy. Read the warning on Android and web before you ship those.
+Use `signInWithClerk` to turn an Apple identity token into a Clerk session. The adapter calls `AppleAuth.signIn()`, passes the token to Clerk’s `oauth_token_apple` strategy and calls `setActive` when you supply it and Clerk creates a session.
+
+Clerk documents this strategy for iOS. If you also ship Android or web, check the Services ID guidance below before relying on the same exchange there.
 
 Clerk ships its own `useSignInWithApple` hook in `@clerk/expo/apple`. That hook is iOS only and needs `expo-apple-authentication` and `expo-crypto`. The adapter follows the same exchange without either package and uses the same native button as the other platforms.
 
@@ -11,7 +13,7 @@ Install Clerk's Expo SDK and the secure store that holds the session token.
 ::: code-group
 
 ```sh [npm]
-npx expo install @clerk/expo expo-secure-store -- --legacy-peer-deps
+npx expo install @clerk/expo expo-secure-store
 ```
 
 ```sh [yarn]
@@ -28,9 +30,9 @@ bunx expo install @clerk/expo expo-secure-store
 
 :::
 
-::: info Peer dependency range
-`@clerk/expo` 4.10.1 declares `expo` as `>=54 <58` in its peer dependencies, so npm reports a conflict on Expo SDK 58. The adapter does not call any Clerk native code. It only uses the `signIn`, `signUp`, and `setActive` objects from the JavaScript hooks, so `--legacy-peer-deps` lets npm install the package despite the range.
-:::
+Check that `@clerk/expo` and `expo-secure-store` appear alongside `expo-apple-sign-in` in the `plugins` array in your [Expo config](/setup/expo). Rebuild the development client after adding the plugins. If npm flags an older Clerk release as incompatible with SDK 58, update `@clerk/expo`. [Version 4.18.11](https://www.npmjs.com/package/@clerk/expo/v/4.18.11) includes SDK 58 in its peer range.
+
+This example uses the Apple credential directly. If your app also opens Clerk’s hosted sign-in page, follow the [Clerk Expo quickstart](https://clerk.com/docs/expo/getting-started/quickstart) for the browser packages.
 
 ## Configure the Clerk dashboard
 
@@ -65,24 +67,26 @@ export default function RootLayout(): ReactElement {
 
 In Clerk's Core 3 SDK, `useSignIn()` from `@clerk/expo` returns the new SignInFuture API, where `create()` returns an `{ error }` object instead of throwing. `signInWithClerk` expects the classic resources, which Clerk still ships at `@clerk/expo/legacy`. Import `useSignIn` and `useSignUp` from there. Both hooks report `isLoaded`, and the resources are usable only after it is `true`.
 
-The component below renders `AppleButton` and runs the adapter from `onPress`. With `onPress` set, the button leaves the sign-in to your handler, so the Apple sheet opens once. `isCancelledError` filters out the case where the user dismisses the sheet.
+Wait for both hooks to load before you mount `AppleButton`. After a web redirect, the button calls `onPress` on mount even when `disabled` is set. If the handler returns early while Clerk loads, it misses the chance to exchange the token. Once Clerk is ready, use `disabled` to prevent another press during the exchange.
 
 ```tsx [components/AppleSignIn.tsx]
 import { useSignIn, useSignUp } from '@clerk/expo/legacy'
 import { AppleButton, isCancelledError, signInWithClerk } from 'expo-apple-sign-in'
 import { useState, type ReactElement } from 'react'
-import { Text, View } from 'react-native'
+import { ActivityIndicator, Text, View } from 'react-native'
 
 export function AppleSignIn(): ReactElement {
   const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn()
   const { isLoaded: isSignUpLoaded, signUp } = useSignUp()
   const [message, setMessage] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+
+  if (!isSignInLoaded || !isSignUpLoaded) {
+    return <ActivityIndicator />
+  }
 
   const handlePress = async (): Promise<void> => {
-    if (!isSignInLoaded || !isSignUpLoaded) {
-      return
-    }
-
+    setPending(true)
     setMessage(null)
     try {
       const { createdSessionId } = await signInWithClerk({ signIn, signUp, setActive })
@@ -93,12 +97,14 @@ export function AppleSignIn(): ReactElement {
       if (!isCancelledError(error)) {
         setMessage(error instanceof Error ? error.message : 'Sign in with Apple failed.')
       }
+    } finally {
+      setPending(false)
     }
   }
 
   return (
     <View>
-      <AppleButton onPress={handlePress} disabled={!isSignInLoaded || !isSignUpLoaded} />
+      <AppleButton onPress={handlePress} disabled={pending} />
       {message ? <Text>{message}</Text> : null}
     </View>
   )
@@ -121,7 +127,9 @@ Clerk documents `oauth_token_apple` for native iOS. On Android and web the token
 
 ## Web redirect mode
 
-With `webMode: 'redirect'` or `'auto'`, web sign-in [leaves the page for Apple](/setup/web#how-redirect-sign-in-works) and returns through a server route. Keep `signInWithClerk` in the `onPress` of `AppleButton`. The button calls it again when the page loads after the return, and the adapter receives Apple's result without a second sheet. Without `AppleButton`, call `signInWithClerk` at startup when `AppleAuth.hasWebRedirectResult()` is `true`. [Usage](/guides/usage#pick-up-a-web-redirect-result) has a runnable example.
+When you [redirect the tab to Apple](/setup/web#how-redirect-sign-in-works), mount the component above on the page the person returns to. The first button or hook to mount claims the response. A separate `useAppleAuth` on a parent screen can claim it before Clerk loads, so let the provider button handle this page on its own.
+
+If you use your own control, wait for both Clerk resources, then check `AppleAuth.hasWebRedirectResult()`. When it returns `true`, call `signInWithClerk` once. It picks up the result without opening another sheet.
 
 ## Next steps
 

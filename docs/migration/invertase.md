@@ -90,7 +90,7 @@ The table maps each Invertase export to its replacement.
 | `appleAuth.getCredentialStateForUser(user)` | `AppleAuth.getCredentialState(userId)` | Returns `'revoked'`, `'authorized'`, `'notFound'`, `'transferred'`, or `'unknown'` instead of `appleAuth.State`. Invertase throws on Android, while `AppleAuth.getCredentialState` returns `'unknown'` on Android and web. |
 | `appleAuth.onCredentialRevoked(listener)` | `AppleAuth.addRevokeListener(listener)` | Invertase returns an unsubscribe function. `addRevokeListener` returns a subscription, so call `subscription.remove()` instead. On Android and web the listener never runs. |
 | `appleAuth.Error.CANCELED`, `appleAuthAndroid.Error.SIGNIN_CANCELLED` | `isCancelledError(error)` | `isCancelledError` also matches `1001`, the value of `appleAuth.Error.CANCELED`. |
-| `appleAuth.Operation.LOGOUT` | `AppleAuth.signOut()` | Not equivalent. `signOut` clears only the in-memory credential. Invertase's README says its own `LOGOUT` operation does not work as expected and recommends clearing your stored user data. |
+| `appleAuth.Operation.LOGOUT` | `AppleAuth.signOut()` | `signOut` clears the local credential and any unread web result. Invertase's README says its own `LOGOUT` operation does not work as expected and recommends clearing your stored user data. |
 
 The button props map as follows.
 

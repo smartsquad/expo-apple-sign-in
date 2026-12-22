@@ -1,3 +1,4 @@
+import AuthenticationServices
 import ExpoModulesCore
 
 /// Options passed from JavaScript to `signIn`. `clientId` and `redirectUri` apply to Android and web only.
@@ -8,6 +9,21 @@ struct SignInOptions {
   var scopes: [String] = ["fullName", "email"]
   var clientId: String?
   var redirectUri: String?
+}
+
+extension SignInOptions {
+  var requestedScopes: [ASAuthorization.Scope] {
+    var seen = Set<ASAuthorization.Scope>()
+    return scopes.compactMap { value in
+      let scope: ASAuthorization.Scope
+      switch value {
+      case "email": scope = .email
+      case "name", "fullName": scope = .fullName
+      default: return nil
+      }
+      return seen.insert(scope).inserted ? scope : nil
+    }
+  }
 }
 
 /// Credential returned to JavaScript by a successful `signIn`.

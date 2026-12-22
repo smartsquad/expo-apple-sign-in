@@ -1,22 +1,22 @@
 # Backend verification
 
-The identity token that `AppleAuth.signIn` returns is a JWT signed by Apple, and the app only holds it. Anyone can send your server a string that looks like a token, so the server must verify the signature and the claims before it trusts the person it names. This page lists the checks, shows a Node and TypeScript implementation with `jose`, and covers the authorization code exchange, private relay emails, and token revocation for account deletion. If you use [Supabase](/providers/supabase), [Clerk](/providers/clerk), or [Firebase](/providers/firebase), the provider performs these checks for you and you can skip the verification sample.
-
-::: info Apple facts on this page
-The values below (key set URL, issuer, token endpoint) come from Apple's Sign in with Apple documentation. Confirm them against Apple's current documentation before you ship.
-:::
+Your server can use Apple’s signed identity token to open a session for the person who just signed in. If [Supabase](/providers/supabase), [Clerk](/providers/clerk) or [Firebase](/providers/firebase) manages your sessions, follow that provider’s exchange flow. The code here is for a server that verifies the Apple credential itself.
 
 ## What to verify
 
-Verify these properties of the identity token on every sign-in.
+[Apple’s verification guide](https://developer.apple.com/documentation/signinwithapple/verifying-a-user) describes the checks that tie a token to your app and the current sign-in attempt.
 
-1. Signature: Fetch Apple's public keys from the JWKS endpoint `https://appleid.apple.com/auth/keys` and verify the token with the key whose `kid` matches the token header. Apple signs with RS256.
-2. Issuer: The `iss` claim must equal `https://appleid.apple.com`.
-3. Audience: The `aud` claim must be your own identifier: the bundle ID for tokens created on iOS, and the Services ID for tokens created on Android and web. A server that accepts several platforms accepts a list of audiences.
-4. Expiry: The `exp` claim must be in the future.
-5. Nonce: The `nonce` claim must equal the SHA-256 hex digest of the raw nonce that `AppleAuth.signIn` returned on `credential.nonce`. This ties the token to the sign-in attempt that your app started.
+1. Verify the signature with Apple’s public key for the token’s `kid`. The sample uses the key set at `https://appleid.apple.com/auth/keys` and accepts RS256.
+2. Check that the issuer is `https://appleid.apple.com`.
+3. Accept the audience you expect for this sign-in. Use the iOS bundle ID for the native sheet and the Services ID for Android and web.
+4. Require the expiry time and check that it’s still in the future.
+5. Compare the token’s `nonce` claim with the SHA-256 hex digest of the raw nonce for this attempt. Use the verified `sub` claim as the Apple account identifier.
 
-The library hashes the nonce before Apple sees it, so the token contains the digest and the app holds the raw value. Send both `identityToken` and `nonce` to your server, and compute the digest there.
+## Tie the nonce to a sign-in attempt
+
+When your server starts the exchange, generate a fresh nonce there. Associate it with the current session, give it a short lifetime and send it to the app over HTTPS. Pass that exact value to `AppleAuth.signIn({ nonce })`. Apple sees the hash and the app gets the raw value back on `credential.nonce`.
+
+On the return request, use the expected nonce from the server’s record. Consume that record once, even if two requests arrive together. Comparing a token with a nonce supplied in the same request checks the pair, but doesn’t tell the server whether it has already accepted that pair. For a full-page web redirect, keep the attempt on the server while the tab is away.
 
 ## Verify the token
 
@@ -58,19 +58,20 @@ export async function verifyAppleIdentityToken(
     issuer: EApple.issuer,
     audience: audiences,
     algorithms: ['RS256'],
+    requiredClaims: ['exp', 'sub', 'nonce'],
   })
 
   if (payload.nonce !== hashNonce(rawNonce)) {
     throw new Error('The nonce does not match this sign-in attempt.')
   }
 
-  if (!payload.sub) {
+  if (typeof payload.sub !== 'string' || !payload.sub.trim()) {
     throw new Error('The identity token has no subject.')
   }
 
   return {
     appleUserId: payload.sub,
-    email: typeof payload.email === 'string' ? payload.email : null,
+    email: typeof payload.email === 'string' && payload.email ? payload.email : null,
     emailVerified: isTrue(payload.email_verified),
     isPrivateEmail: isTrue(payload.is_private_email),
     realUserStatus: typeof payload.real_user_status === 'number' ? payload.real_user_status : null,
@@ -78,42 +79,44 @@ export async function verifyAppleIdentityToken(
 }
 ```
 
-`jwtVerify` checks the signature, the issuer, the audience, and `exp` in one call and throws when any of them fail. `createRemoteJWKSet` fetches the keys on demand and caches them, so one module-level instance serves every request. Use `payload.sub` as the stable key of the account. The email can change or be hidden, but `sub` stays the same for the same person and the same team.
+[`jwtVerify`](https://github.com/panva/jose/blob/main/docs/jwt/verify/interfaces/JWTVerifyOptions.md) checks the signature, issuer, audience and expiry. `requiredClaims` makes a missing expiry, subject or nonce an error. `createRemoteJWKSet` fetches the keys on demand and caches them, so one instance can serve many requests.
 
-A request handler then reads the two values the app sends:
+Once the route has read and consumed the pending attempt, pass its values to the verifier. In this example the server supplies `attempt` from that record. Only `body` comes from the app.
 
 ```ts [sign-in-handler.ts]
 import { verifyAppleIdentityToken } from './verify-apple-token'
 
-type TSignInBody = {
-  identityToken: string
-  nonce: string
+type TPendingAppleSignIn = {
+  rawNonce: string
+  clientId: string
 }
 
-export async function handleAppleSignIn(body: TSignInBody): Promise<string> {
-  const identity = await verifyAppleIdentityToken(body.identityToken, body.nonce, [
-    'com.example.app',
-    'com.example.app.web',
+export async function handleAppleSignIn(
+  body: { identityToken: string },
+  attempt: TPendingAppleSignIn
+): Promise<string> {
+  const identity = await verifyAppleIdentityToken(body.identityToken, attempt.rawNonce, [
+    attempt.clientId,
   ])
 
   return identity.appleUserId
 }
 ```
 
-Never write the token, the authorization code, or the nonce to logs.
+Create the session only after verification succeeds. Treat a supplied name as profile input and validate it before saving it. Keep tokens, authorization codes and nonces out of logs.
 
 ## Exchange the authorization code
 
-`credential.authorizationCode` is a single-use code that expires after five minutes. A server can exchange it at `https://appleid.apple.com/auth/token` for Apple's own tokens, including a refresh token. You need the refresh token from this exchange to revoke access later, as described below.
+`credential.authorizationCode` is a single-use code that [expires after five minutes](https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple). If you need a refresh token, send the code to your server immediately. When the credential has no code, start a new sign-in before attempting the exchange.
 
-The exchange requires a client secret. Apple defines the client secret as a JWT that you sign yourself with the private key (`.p8` file) of your Sign in with Apple key:
+Apple’s token endpoint also requires a client secret. Your server signs this JWT with the private key from your Sign in with Apple `.p8` file.
 
 - Algorithm `ES256`, with the Key ID in the header as `kid`.
 - `iss` is your Team ID, and `sub` is your client ID.
 - `aud` is `https://appleid.apple.com`.
 - `exp` is at most six months after `iat`.
 
-The client ID is the same identifier that appears as the audience of the identity token: the bundle ID for tokens created on iOS, the Services ID for Android and web. Create the secret on a server only. The private key never belongs in the app, in a repository, or in a sample.
+Use the same client ID you checked in the token’s audience. Keep the private key on the server, outside the app and the repository.
 
 ```ts [apple-client-secret.ts]
 import { importPKCS8, SignJWT } from 'jose'
@@ -144,6 +147,8 @@ export async function createAppleClientSecret(clientId: string): Promise<string>
 
 The sample reads the contents of the `.p8` file, including the `BEGIN` and `END` lines, from `APPLE_PRIVATE_KEY`, and turns escaped `\n` sequences back into line breaks, which is how many hosting dashboards store multi-line values. A short lifetime is enough because the secret is created again for each exchange.
 
+Use the [token endpoint](https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens) with the same settings as the original request. Android and web supplied a Return URL, so include that exact `redirect_uri`. Omit it for the native iOS sheet. Read both settings from your server’s configuration.
+
 ```ts [exchange-apple-code.ts]
 import { createAppleClientSecret } from './apple-client-secret'
 
@@ -152,7 +157,11 @@ type TAppleTokenResponse = {
   id_token: string
 }
 
-export async function exchangeAppleCode(code: string, clientId: string): Promise<TAppleTokenResponse> {
+export async function exchangeAppleCode(
+  code: string,
+  clientId: string,
+  redirectUri?: string
+): Promise<TAppleTokenResponse> {
   const response = await fetch('https://appleid.apple.com/auth/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -161,6 +170,7 @@ export async function exchangeAppleCode(code: string, clientId: string): Promise
       client_secret: await createAppleClientSecret(clientId),
       code,
       grant_type: 'authorization_code',
+      ...(redirectUri ? { redirect_uri: redirectUri } : {}),
     }),
   })
 
@@ -168,21 +178,35 @@ export async function exchangeAppleCode(code: string, clientId: string): Promise
     throw new Error(`Apple rejected the authorization code (status ${response.status}).`)
   }
 
-  return (await response.json()) as TAppleTokenResponse
+  const tokens = (await response.json()) as Partial<TAppleTokenResponse> | null
+  if (
+    typeof tokens?.refresh_token !== 'string' ||
+    !tokens.refresh_token.trim() ||
+    typeof tokens.id_token !== 'string' ||
+    !tokens.id_token.trim()
+  ) {
+    throw new Error('Apple returned an incomplete token response.')
+  }
+
+  return { refresh_token: tokens.refresh_token, id_token: tokens.id_token }
 }
 ```
 
-Store the returned refresh token with the account, encrypted, because you need it to revoke access.
+If the request fails or the response is incomplete, leave the account unchanged. A lost response can mean Apple already used the code, so start a fresh sign-in before trying the exchange again.
+
+Verify the returned identity token against the same sign-in attempt before associating the refresh token with an account. Check that its subject matches the verified user. Store the refresh token encrypted on the server so you can revoke it later.
 
 ## Private relay emails and real user status
 
 People can hide their real address. The `email` claim then holds a private relay address (it ends in `@privaterelay.appleid.com`) that Apple forwards to the real inbox, and you should store it like any other email. The claims `is_private_email` and `email_verified` tell you which case you are in, and the sample above exposes both.
 
-`real_user_status` reports Apple's confidence that the account belongs to a real person: `0` means unsupported, `1` means unknown, and `2` means likely real. Use it as a signal, for example to apply extra checks to accounts with status `1`. The same signal reaches the app as `credential.realUserStatus`, which the library names `'unsupported'`, `'unknown'`, or `'likelyReal'`.
+When present, `real_user_status` is a hint from Apple. A value of `0` means the check is unsupported, `1` means Apple couldn’t tell and `2` means the person is likely real. A new Apple Account can return `1`. [Apple advises against blocking someone on that basis](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidcredential/realuserstatus).
+
+On iOS, `credential.realUserStatus` reports `'unsupported'`, `'unknown'` or `'likelyReal'`. The Android and web adapters always return `'unknown'` for that field.
 
 ## Delete accounts and revoke tokens
 
-Apps that let people create an account must let them delete it from inside the app (App Store Review Guideline 5.1.1(v)). When an account that signed in with Apple is deleted, Apple asks apps to revoke the tokens at `https://appleid.apple.com/auth/revoke`. The call uses the same client secret as the code exchange.
+Apple’s [account deletion guidance](https://developer.apple.com/support/offering-account-deletion-in-your-app/) requires apps that support account creation to let people initiate deletion in the app. For Sign in with Apple, [revoke the user’s token](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple) as part of that flow. Use the same client ID and client secret generation code as for the original exchange.
 
 ```ts [revoke-apple-token.ts]
 import { createAppleClientSecret } from './apple-client-secret'

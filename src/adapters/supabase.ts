@@ -1,6 +1,5 @@
-import { AppleAuth } from '../apple-auth'
-import { AppleAuthError, EAppleAuthErrorCode } from '../errors'
 import type { TAppleCredential, TAppleSignInOptions } from '../types'
+import { providerCredential } from './credential'
 
 /**
  * Minimal Supabase Auth surface used by the adapter.
@@ -28,14 +27,7 @@ export async function signInWithSupabase(
   client: TSupabaseAuthLike,
   options?: TAppleSignInOptions
 ): Promise<{ credential: TAppleCredential; data: unknown }> {
-  const credential = await AppleAuth.signIn(options)
-  if (!credential.identityToken) {
-    throw new AppleAuthError(
-      EAppleAuthErrorCode.MissingIdentityToken,
-      'Cannot exchange Apple credentials with Supabase without an identity token.'
-    )
-  }
-
+  const credential = await providerCredential('Supabase', options)
   const data = await client.auth.signInWithIdToken({
     provider: 'apple',
     token: credential.identityToken,

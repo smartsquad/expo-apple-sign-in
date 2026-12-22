@@ -1,51 +1,53 @@
 # API
 
-This page lists every export of `expo-apple-sign-in` with its exact signature, grouped by purpose. The package has one entry point, three adapter subpaths, a server subpath, and a config plugin. For explanations and examples, follow the links to the [guides](/guides/usage).
+Import `AppleAuth`, the React components and the provider adapters from `expo-apple-sign-in`. Use the separate `/server` entry for a web callback. The [usage guide](/guides/usage) shows how the calls fit together.
 
 ## Entry points
 
 | Import | Contents |
 |---|---|
-| `expo-apple-sign-in` | Everything on this page. |
+| `expo-apple-sign-in` | The client API, hook, components, helpers, adapters and their public types. |
 | `expo-apple-sign-in/supabase` | `signInWithSupabase`, `TSupabaseAuthLike`, `SupabaseAuthLike`. |
 | `expo-apple-sign-in/clerk` | `signInWithClerk`. |
 | `expo-apple-sign-in/firebase` | `signInWithFirebase`, `toFirebaseAppleCredential`, `TFirebaseAppleCredential`, `FirebaseAppleCredential`. |
 | `expo-apple-sign-in/server` | `handleAppleWebRedirect`, `webRedirectBridgeDocument`, `EWebRedirectStorage`. Answers Apple's web POST in redirect mode. It has no runtime imports and no React or React Native code, so server code can load it. See [Server](#server). |
-| `expo-apple-sign-in/app.plugin` | The Expo config plugin. Add `"expo-apple-sign-in"` to `plugins` instead of importing it. |
+| `expo-apple-sign-in/app.plugin` and `expo-apple-sign-in/app.plugin.js` | The Expo config plugin. Add `"expo-apple-sign-in"` to `plugins` instead of importing it. |
 
-The main entry exports the adapters as well. The subpaths expose the same functions on their own, so a file that talks to one provider imports only that provider's code.
+The provider paths expose the same functions as the main entry. `expo-apple-sign-in/package.json` exposes the package metadata.
 
 ## AppleAuth
 
 `AppleAuth` is an object with these methods. See [Usage](/guides/usage) for the behavior of each one.
 
 ```ts
-AppleAuth.configure(next: TAppleAuthConfig): void
-AppleAuth.getConfig(): TAppleAuthConfig
-AppleAuth.isConfigured(): boolean
-AppleAuth.isAvailable(): Promise<boolean>
-AppleAuth.hasWebRedirectResult(): boolean
-AppleAuth.signIn(options?: TAppleSignInOptions): Promise<TAppleCredential>
-AppleAuth.request(options?: TAppleSignInOptions): Promise<TAppleAuthResponse>
-AppleAuth.getCurrentCredential(): TAppleCredential | null
-AppleAuth.getCredentialState(userId: string): Promise<TAppleCredentialState>
-AppleAuth.addRevokeListener(listener: () => void): TAppleEventSubscription
-AppleAuth.signOut(): Promise<void>
+declare const AppleAuth: {
+  configure(next: TAppleAuthConfig): void
+  getConfig(): TAppleAuthConfig
+  isConfigured(): boolean
+  isAvailable(): Promise<boolean>
+  hasWebRedirectResult(): boolean
+  signIn(options?: TAppleSignInOptions): Promise<TAppleCredential>
+  request(options?: TAppleSignInOptions): Promise<TAppleAuthResponse>
+  getCurrentCredential(): TAppleCredential | null
+  getCredentialState(userId: string): Promise<TAppleCredentialState>
+  addRevokeListener(listener: () => void): TAppleEventSubscription
+  signOut(): Promise<void>
+}
 ```
 
 | Method | Description |
 |---|---|
 | `configure` | Merges `next` into the stored configuration and skips `undefined` values. Call once at startup. Required on Android and web. On web, `webMode` selects `'popup'` (default), `'redirect'`, or `'auto'`. |
-| `getConfig` | Returns a copy of the stored configuration. |
+| `getConfig` | Returns a copy of the stored settings, including a separate scopes array. Defaults used only at sign-in stay absent. |
 | `isConfigured` | `true` on iOS. On Android and web, `true` when `clientId` and `redirectUri` are both set. |
 | `isAvailable` | On iOS and Android, asks the native module, which answers `true` whenever it is linked, and resolves `false` when the module is missing or the call throws. On web, resolves `true` when a browser document exists. |
 | `signIn` | Runs the flow. Resolves with the credential. Rejects with `AppleAuthError`, using `ERR_REQUEST_CANCELED` for a cancel. On iOS and Android, a call made while another sign-in is pending rejects with `ERR_REQUEST_FAILED`. |
 | `request` | Runs the same flow and never rejects. Resolves with a `TAppleAuthResponse`. |
-| `hasWebRedirectResult` | Web only. `true` while a result from Apple's redirect waits and nothing has claimed it. `AppleButton`, `useAppleAuth`, `signIn` and `request` claim it. Call `AppleAuth.signIn()` or an adapter when it is `true` and the page renders neither `AppleButton` nor `useAppleAuth`. |
-| `getCurrentCredential` | Returns the credential of the last successful sign-in from memory, or `null`. After a web redirect it also returns the credential that came back from Apple. |
+| `hasWebRedirectResult` | Returns `true` while this tab has an unclaimed response, including a cancellation or failure. The first mounted button or hook claims it. If you have neither, call `signIn`, `request` or an adapter once. |
+| `getCurrentCredential` | Returns the last successful credential in memory or `null`. A read can reveal a successful redirect without consuming its delivery. A failed retry leaves the previous credential in place. |
 | `getCredentialState` | On iOS, asks Apple and resolves `'authorized'`, `'revoked'`, `'notFound'`, `'transferred'`, or `'unknown'`. Resolves `'unknown'` on Android and web, and on iOS when the native module is missing. |
 | `addRevokeListener` | Calls `listener` when the person revokes Sign in with Apple for your app. iOS only. On Android and web it returns a subscription whose `remove` does nothing. Call `remove()` on unmount. |
-| `signOut` | Clears the in-memory credential. Apple has no sign-out API. |
+| `signOut` | Clears the local credential and any unread redirect result. A pending sign-in can still finish. End your provider session separately. |
 
 ## Hook
 
@@ -63,7 +65,7 @@ type TUseAppleAuthResult = {
 }
 ```
 
-`signIn` passes its `options` to `AppleAuth.signIn` and resolves with `null` when the person cancels, unless the hook's `treatCancelAsError` option is `true`. On iOS the hook also clears `credential` when Apple revokes it. After a web redirect returns to the page, the hook calls `signIn` once on mount and sets `credential` or `error`. See [useAppleAuth hook](/guides/hook).
+`signIn` passes its `options` to `AppleAuth.signIn` and resolves with `null` when the person cancels, unless the hook's `treatCancelAsError` option is `true`. All mounted hooks share the current credential. A successful sign-in, a sign-out, or an iOS revocation updates them together. After a web redirect returns to the page, the hook calls `signIn` once on mount and sets `credential` or `error`. See [useAppleAuth hook](/guides/hook).
 
 ## Components
 
@@ -97,7 +99,7 @@ interface IAppleButtonProps
 type AppleButtonProps = IAppleButtonProps
 ```
 
-Every other `Pressable` prop, such as `testID`, `accessibilityHint`, or `onLongPress`, is passed through to the underlying `Pressable`. `accessibilityLabel` defaults to the label text. The button always sets `accessibilityRole` to `'button'` and builds `accessibilityState` from `disabled` and its own busy flag, so values you pass for those two props are replaced.
+Every other `Pressable` prop, such as `testID`, `accessibilityHint`, or `onLongPress`, is passed through to the underlying `Pressable`. `accessibilityLabel` defaults to the label text. The button sets `accessibilityRole` to `'button'` and supplies `disabled` and `busy` in `accessibilityState`. It preserves other state fields you pass, such as `selected`.
 
 ## Nonce helpers
 
@@ -106,7 +108,11 @@ function generateNonce(byteLength?: number): string
 function sha256Hex(message: string): string
 ```
 
-`generateNonce` returns `byteLength` random bytes (default `32`) as lowercase hex. The bytes come from `crypto.getRandomValues` when the runtime has it and from Expo's native `uuidv4` function on iOS and Android otherwise. If neither exists, it throws an `AppleAuthError` with `ERR_REQUEST_FAILED`, and `AppleAuth.signIn` returns that code unless you pass both `nonce` and `state`. `sha256Hex` returns the SHA-256 digest of a string as lowercase hex, without `expo-crypto`. `AppleAuth.signIn` already hashes the nonce for you, so call `sha256Hex` only to reproduce the digest, for example in a test.
+`generateNonce()` returns 32 random bytes as 64 lowercase hex characters. Pass a byte count to change the length. The helper uses `crypto.getRandomValues` when available and splits larger requests at the [Web Crypto limit of 65,536 bytes per call](https://developer.mozilla.org/en-US/docs/Web/API/Crypto/getRandomValues#exceptions). On iOS and Android, it can also use Expo’s native `uuidv4` function.
+
+If neither source is available, `generateNonce` throws an `AppleAuthError` with code `ERR_REQUEST_FAILED`. In that environment, supply both `nonce` and `state` to `AppleAuth.signIn` so it can skip generation.
+
+`sha256Hex` returns the SHA-256 digest of a string as lowercase hex. `AppleAuth.signIn` already hashes the nonce for you. Call `sha256Hex` only when you need to reproduce that digest, for example in a test.
 
 ## Response helpers
 
@@ -159,8 +165,8 @@ function signInWithSupabase(
 
 function signInWithClerk(
   params: {
-    signIn: TClerkResource
-    signUp: TClerkResource
+    signIn: TClerkSignIn
+    signUp: TClerkSignUp
     setActive?: (params: { session: string }) => Promise<unknown>
   },
   options?: TAppleSignInOptions
@@ -191,16 +197,24 @@ type TFirebaseAppleCredential = {
   rawNonce: string
 }
 
-type TClerkResource = {
-  create: (params: Record<string, unknown>) => Promise<unknown>
+type TClerkVerification = { status?: string | null } | null
+
+type TClerkSignIn = {
+  create(params: Record<string, unknown>): Promise<unknown>
   createdSessionId?: string | null
-  firstFactorVerification?: { status?: string | null }
+  firstFactorVerification?: TClerkVerification
+}
+
+type TClerkSignUp = {
+  create(params: Record<string, unknown>): Promise<unknown>
+  createdSessionId?: string | null
+  verifications?: { externalAccount?: TClerkVerification } | null
 }
 ```
 
-`TClerkResource` is the structural shape that `signInWithClerk` accepts for `signIn` and `signUp`. It is not exported from the package. `SupabaseAuthLike` and `FirebaseAppleCredential` are public aliases of the `T`-prefixed types.
+The `TClerk` types describe the [legacy Clerk resources](/providers/clerk#sign-in-with-apple) the adapter reads. They’re internal to the library. `setActive` is optional and runs only when Clerk creates a session. A rejected transfer or activation rejects the adapter call.
 
-Each adapter has its own page: [Supabase](/providers/supabase), [Clerk](/providers/clerk), [Firebase](/providers/firebase).
+[Supabase](/providers/supabase#sign-in-with-the-adapter) returns its whole response under `data`, including an `error` field. [Firebase](/providers/firebase) puts the result of your callback under `data`. Both adapters forward a rejected provider call to your handler. `SupabaseAuthLike` and `FirebaseAppleCredential` are public aliases of the `T`-prefixed types.
 
 ## Server
 
@@ -216,7 +230,7 @@ const EWebRedirectStorage: {
 }
 ```
 
-`handleAppleWebRedirect` returns `405` with `Allow: POST` for any other method. For a POST it returns an HTML page with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. The page stores `id_token`, `code`, `state`, `user` and `error` in `sessionStorage` under `EWebRedirectStorage.result` and calls `location.replace` with the stored `returnTo`. It accepts `returnTo` only when it starts with `/` and the second character is not `/` or `\`. Otherwise it goes to `/`.
+`handleAppleWebRedirect` returns `405` with `Allow: POST` for any other method. For a POST it returns HTML with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. The page reads the first value of `id_token`, `code`, `state`, `user` and `error`, skips empty values and stores the result in `sessionStorage`. It returns to the saved path with `location.replace`. Missing paths, paths outside the app, a slash followed by another slash or a backslash, and paths with tabs or line breaks fall back to `/`.
 
 `webRedirectBridgeDocument` returns the same HTML for servers that do not use Fetch `Request` and `Response`. Pass it the raw `application/x-www-form-urlencoded` body and send the result as `text/html` with `Cache-Control: no-store`. Nothing in the entry logs, and the route must not log the body either, because it carries the identity token and the authorization code. [Web](/setup/web#answer-apple-s-post) shows an Expo Router route.
 
@@ -353,7 +367,7 @@ type TExpoAppleSignInNativeModule = {
 | `SupabaseAuthLike` | `TSupabaseAuthLike` |
 | `FirebaseAppleCredential` | `TFirebaseAppleCredential` |
 
-Field notes:
+### How the fields are populated
 
 - `clientId` is the Services ID. `redirectUri` is an HTTPS URL registered for it. Both are ignored on iOS.
 - `webMode` applies on web only and defaults to `'popup'`. `'redirect'` sends the tab to Apple and needs a server route that answers Apple's POST at `redirectUri`. `'auto'` uses redirect on Android, iPhone, iPad and iPod browsers and on iPadOS Safari, and popup elsewhere. See [Web](/setup/web#choose-a-web-mode).

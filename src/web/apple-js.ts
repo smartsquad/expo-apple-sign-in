@@ -1,430 +1,189 @@
-import { enrichUserFromToken, toAppleCredential } from '../credential'
-import { AppleAuthError, EAppleAuthErrorCode } from '../errors'
-import { EWebRedirectStorage } from '../server'
+import { asString, readJsonObject, toAppleCredential } from '../credential'
+import { AppleAuthError, EAppleAuthErrorCode as ECode } from '../errors'
+import { EWebRedirectStorage as EKeys } from '../server'
 import type {
   TAppleAuthResponse,
   TAppleWebMode,
   TNativeSignInParams,
   TNativeSignInResult,
 } from '../types'
-
-// MARK: - Constants
-
-const APPLE_JS_SRC =
-  'https://appleid.apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js'
-
-const APPLE_AUTHORIZE_URL = 'https://appleid.apple.com/auth/authorize'
-
-// MARK: - Types
+import { openPopup, type TAppleJsResponse } from './sdk'
 
 type TWebSignInParams = TNativeSignInParams & { rawNonce: string; mode: TAppleWebMode }
 
-type TAppleJsResponse = {
-  authorization?: {
-    code?: string
-    id_token?: string
-    state?: string
-  }
-  user?: {
-    email?: string
-    name?: {
-      firstName?: string
-      lastName?: string
-    }
-  }
-}
-
-type TAppleJsAuth = {
-  init: (config: Record<string, unknown>) => void
-  signIn: (config?: Record<string, unknown>) => Promise<TAppleJsResponse>
-}
-
-function getAppleAuth(): TAppleJsAuth | null {
-  const appleId = (globalThis as { AppleID?: { auth?: TAppleJsAuth } }).AppleID
-  return appleId?.auth ?? null
-}
-
-let scriptPromise: Promise<void> | null = null
-
-function loadAppleScript(): Promise<void> {
-  if (getAppleAuth()) {
-    return Promise.resolve()
-  }
-  if (scriptPromise) {
-    return scriptPromise
-  }
-  if (typeof document === 'undefined') {
-    return Promise.reject(
-      new AppleAuthError(
-        EAppleAuthErrorCode.NotAvailable,
-        'Apple JS SDK requires a browser document.'
-      )
-    )
-  }
-
-  scriptPromise = new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(`script[src="${APPLE_JS_SRC}"]`)
-    if (existing) {
-      existing.addEventListener('load', () => resolve())
-      existing.addEventListener('error', () => {
-        existing.remove()
-        scriptPromise = null
-        reject(
-          new AppleAuthError(EAppleAuthErrorCode.NotAvailable, 'Failed to load the Apple JS SDK.')
-        )
-      })
-      return
-    }
-
-    const script = document.createElement('script')
-    script.src = APPLE_JS_SRC
-    script.async = true
-    script.onload = () => resolve()
-    script.onerror = () => {
-      script.remove()
-      scriptPromise = null
-      reject(
-        new AppleAuthError(EAppleAuthErrorCode.NotAvailable, 'Failed to load the Apple JS SDK.')
-      )
-    }
-    document.head.appendChild(script)
-  })
-
-  return scriptPromise
-}
-
-function appleScope(scopes: string[]): string {
-  return scopes
-    .map((value) => (value === 'fullName' ? 'name' : value))
-    .filter((value, index, all) => all.indexOf(value) === index)
-    .join(' ')
-}
-
-function parseUser(
-  raw: TAppleJsResponse['user']
+function profile(
+  user?: TAppleJsResponse['user'] | null
 ): Pick<TNativeSignInResult, 'email' | 'givenName' | 'familyName'> {
   return {
-    email: raw?.email ?? null,
-    givenName: raw?.name?.firstName ?? null,
-    familyName: raw?.name?.lastName ?? null,
+    email: user?.email ?? null,
+    givenName: user?.name?.firstName ?? null,
+    familyName: user?.name?.lastName ?? null,
   }
 }
 
-/** Apple JS rejects `signIn` with a plain `{ error: string }` object, not an `Error`. */
-function rejectionCode(error: unknown): string | null {
-  if (typeof error === 'object' && error !== null) {
-    const code = (error as { error?: unknown }).error
-    if (typeof code === 'string') {
-      return code
-    }
-  }
-  if (error instanceof Error) {
-    return error.message
-  }
-
-  return null
+export function isWebAppleAvailable(): boolean {
+  return typeof document !== 'undefined'
 }
 
-/**
- * Apple's JS popup posts the auth response to `redirectURI`, then that page
- * must hand the result back to the opener. The URI therefore has to be on the
- * **same origin** as the Expo web app. Using the apex site while the app runs
- * on a subdomain (for example `example.com` and `app.example.com`) sends the user
- * to the wrong host after a successful login.
- */
+/** A callback on another origin cannot hand the response back to this tab. */
 export function assertWebRedirectUri(redirectUri: string): void {
-  if (typeof window === 'undefined' || !window.location?.origin) {
-    return
-  }
-
-  let configured: URL
+  let url: URL | undefined
   try {
-    configured = new URL(redirectUri)
+    url = new URL(redirectUri)
   } catch {
+    // Relative and malformed URLs use the same configuration error as non-HTTPS URLs.
+  }
+  if (url?.protocol !== 'https:') {
     throw new AppleAuthError(
-      EAppleAuthErrorCode.NotConfigured,
-      `AppleAuth.configure({ redirectUri }) must be an absolute HTTPS URL. Received: ${redirectUri}`
+      ECode.NotConfigured,
+      'AppleAuth.configure({ redirectUri }) requires an absolute HTTPS URL.'
     )
   }
-
-  const pageOrigin = window.location.origin
-  if (configured.origin !== pageOrigin) {
+  const origin = globalThis.window?.location?.origin
+  if (origin && url.origin !== origin) {
     throw new AppleAuthError(
-      EAppleAuthErrorCode.NotConfigured,
-      `Web redirectUri origin (${configured.origin}) must match this page (${pageOrigin}). Register a Return URL on https://${window.location.host} for the Services ID and pass that URL to AppleAuth.configure on web. A redirect on another origin, such as the apex domain when the web app runs on a subdomain, cannot hand the result back to this page.`
+      ECode.NotConfigured,
+      `Web redirectUri origin (${url.origin}) must match this page (${origin}). Register a Return URL on ${origin} for the Services ID and pass it to AppleAuth.configure.`
     )
   }
 }
 
-/**
- * True for Android, iPhone, iPad, and iPod browsers, and for iPadOS Safari, which reports a Mac user
- * agent with more than one touch point. Defaults to the current `navigator`.
- */
+/** iPadOS Safari can report a Mac user agent with multiple touch points. */
 export function prefersWebRedirect(
-  userAgent: string | undefined = typeof navigator === 'undefined'
-    ? undefined
-    : navigator.userAgent,
-  maxTouchPoints: number | undefined = typeof navigator === 'undefined'
-    ? undefined
-    : navigator.maxTouchPoints
+  userAgent = globalThis.navigator?.userAgent ?? '',
+  maxTouchPoints = globalThis.navigator?.maxTouchPoints ?? 0
 ): boolean {
-  if (!userAgent) {
-    return false
-  }
-  if (/Android|iPhone|iPad|iPod/i.test(userAgent)) {
-    return true
-  }
-
-  return /Macintosh/i.test(userAgent) && (maxTouchPoints ?? 0) > 1
+  return (
+    /Android|iPhone|iPad|iPod/i.test(userAgent) ||
+    (/Macintosh/i.test(userAgent) && maxTouchPoints > 1)
+  )
 }
 
-/**
- * Runs Sign in with Apple on web. In popup mode it uses the Apple JS SDK, loading the script on
- * first use. A closed or canceled popup rejects with `ERR_REQUEST_CANCELED`, a blocked popup with
- * `ERR_REQUEST_FAILED`, and any other Apple JS rejection with `ERR_REQUEST_UNKNOWN`. In redirect
- * mode the page leaves for Apple and the returned promise never settles; read the result with
- * {@link consumeWebRedirectResult} after Apple's POST brings the browser back. Requires `clientId`
- * and a same-origin `redirectUri`.
- */
 export async function webSignIn(params: TWebSignInParams): Promise<TNativeSignInResult> {
-  if (!params.clientId) {
+  const { clientId, redirectUri, scopes, mode, nonce, state, rawNonce } = params
+  if (!clientId || !redirectUri) {
     throw new AppleAuthError(
-      EAppleAuthErrorCode.NotConfigured,
-      'AppleAuth.configure({ clientId, redirectUri }) is required on web. clientId is your Apple Services ID.'
+      ECode.NotConfigured,
+      'AppleAuth.configure({ clientId, redirectUri }) is required on web.'
     )
   }
-  if (!params.redirectUri) {
-    throw new AppleAuthError(
-      EAppleAuthErrorCode.NotConfigured,
-      'AppleAuth.configure({ redirectUri }) is required on web. Use an HTTPS URL registered to your Services ID.'
-    )
+  assertWebRedirectUri(redirectUri)
+  const unique = new Set<string>()
+  for (const value of scopes) {
+    unique.add(value === 'fullName' ? 'name' : value)
   }
-
-  assertWebRedirectUri(params.redirectUri)
-
-  if (params.mode === 'redirect' || (params.mode === 'auto' && prefersWebRedirect())) {
-    return startWebRedirect({
-      ...params,
-      clientId: params.clientId,
-      redirectUri: params.redirectUri,
+  const scope = [...unique].join(' ')
+  if (mode === 'redirect' || (mode === 'auto' && prefersWebRedirect())) {
+    const query = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code id_token',
+      response_mode: 'form_post',
+      state,
+      nonce,
     })
+    if (scope) {
+      query.set('scope', scope)
+    }
+
+    return startRedirect(query, state, rawNonce)
   }
 
-  await loadAppleScript()
-  const auth = getAppleAuth()
-  if (!auth) {
-    throw new AppleAuthError(EAppleAuthErrorCode.NotAvailable, 'Apple JS SDK did not initialize.')
-  }
-
-  const config = {
-    clientId: params.clientId,
-    redirectURI: params.redirectUri,
-    scope: appleScope(params.scopes),
-    state: params.state,
-    nonce: params.nonce,
+  const response = await openPopup({
+    clientId,
+    redirectURI: redirectUri,
+    scope,
+    nonce,
+    state,
     usePopup: true,
+  })
+  const { id_token, code, state: echoedState } = response?.authorization ?? {}
+  const identityToken = asString(id_token)
+  if (!identityToken) {
+    throw new AppleAuthError(ECode.MissingIdentityToken, 'Apple JS SDK returned no identity token.')
   }
 
-  auth.init(config)
+  return {
+    identityToken,
+    authorizationCode: code ?? null,
+    state: echoedState ?? state,
+    user: null,
+    ...profile(response.user),
+    realUserStatus: 'unknown',
+  }
+}
 
+// MARK: - Redirect
+
+function startRedirect(query: URLSearchParams, state: string, rawNonce: string): Promise<never> {
   try {
-    const response = await auth.signIn(config)
-    const identityToken = response.authorization?.id_token
-    if (!identityToken) {
-      throw new AppleAuthError(
-        EAppleAuthErrorCode.MissingIdentityToken,
-        'Apple JS SDK returned no identity token.'
-      )
-    }
-
-    return {
-      identityToken,
-      authorizationCode: response.authorization?.code ?? null,
-      user: null,
-      state: response.authorization?.state ?? params.state,
-      ...parseUser(response.user),
-      realUserStatus: 'unknown',
-    }
+    const { pathname, search, hash } = window.location
+    sessionStorage.setItem(
+      EKeys.pending,
+      JSON.stringify({ state, rawNonce, returnTo: pathname + search + hash })
+    )
   } catch (error) {
-    if (error instanceof AppleAuthError) {
-      throw error
-    }
-    const code = rejectionCode(error)
-    if (
-      code === 'popup_closed_by_user' ||
-      code === 'user_cancelled_authorize' ||
-      (code !== null && /cancel|closed/i.test(code))
-    ) {
-      throw new AppleAuthError(
-        EAppleAuthErrorCode.Canceled,
-        'The user canceled Apple sign-in.',
-        error
-      )
-    }
-    if (code === 'popup_blocked_by_browser') {
-      throw new AppleAuthError(
-        EAppleAuthErrorCode.Failed,
-        'The browser blocked the Apple sign-in popup. Call signIn from a click handler.',
-        error
-      )
-    }
     throw new AppleAuthError(
-      EAppleAuthErrorCode.Unknown,
-      code ? `Apple sign-in failed: ${code}` : 'Apple sign-in failed.',
+      ECode.NotAvailable,
+      'Web redirect sign-in needs sessionStorage and a browser window.',
       error
     )
   }
-}
+  window.location.assign(`https://appleid.apple.com/auth/authorize?${query}`)
 
-// MARK: - Redirect mode
-
-function startWebRedirect(
-  params: TWebSignInParams & { clientId: string; redirectUri: string }
-): Promise<never> {
-  if (typeof sessionStorage === 'undefined' || typeof window === 'undefined') {
-    throw new AppleAuthError(
-      EAppleAuthErrorCode.NotAvailable,
-      'Web redirect sign-in needs sessionStorage and a browser window.'
-    )
-  }
-
-  const { pathname, search, hash } = window.location
-  sessionStorage.setItem(
-    EWebRedirectStorage.pending,
-    JSON.stringify({
-      state: params.state,
-      rawNonce: params.rawNonce,
-      returnTo: pathname + search + hash,
-    })
-  )
-
-  const url = new URL(APPLE_AUTHORIZE_URL)
-  url.searchParams.set('client_id', params.clientId)
-  url.searchParams.set('redirect_uri', params.redirectUri)
-  url.searchParams.set('response_type', 'code id_token')
-  url.searchParams.set('response_mode', 'form_post')
-  const scope = appleScope(params.scopes)
-  if (scope) {
-    url.searchParams.set('scope', scope)
-  }
-  url.searchParams.set('state', params.state)
-  url.searchParams.set('nonce', params.nonce)
-  window.location.assign(url.toString())
-
+  // Apple returns to a new page. Only that page can complete the request.
   return new Promise<never>(() => {})
 }
 
-type TPostedResult = {
-  id_token?: unknown
-  code?: unknown
-  state?: unknown
-  user?: unknown
-  error?: unknown
-}
-
-function readJsonObject(raw: string | null): Record<string, unknown> | null {
-  if (raw === null) {
-    return null
-  }
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-  } catch {
-    return null
-  }
-
-  return null
-}
-
-function failedResponse(
-  message: string,
-  code: string = EAppleAuthErrorCode.Failed
-): TAppleAuthResponse {
+function failure(message: string, code: string = ECode.Failed): TAppleAuthResponse {
   return { type: 'error', code, message }
 }
 
-function parsePostedUser(
-  raw: unknown
-): Pick<TNativeSignInResult, 'email' | 'givenName' | 'familyName'> {
-  const empty = { email: null, givenName: null, familyName: null }
-  if (typeof raw !== 'string') {
-    return empty
-  }
-  try {
-    const user = JSON.parse(raw) as TAppleJsResponse['user']
-
-    return parseUser(user)
-  } catch {
-    return empty
-  }
-}
-
-/**
- * Reads and clears the result stored by the bridge page after Apple's `form_post` redirect. Returns
- * null when there is no stored result. Both storage keys are removed before the result is checked,
- * so a result is delivered at most once.
- */
+/** Consume both records before validation so even a malformed reply is delivered only once. */
 export function consumeWebRedirectResult(): TAppleAuthResponse | null {
   if (typeof sessionStorage === 'undefined') {
     return null
   }
-  const rawResult = sessionStorage.getItem(EWebRedirectStorage.result)
+  const rawResult = sessionStorage.getItem(EKeys.result)
   if (rawResult === null) {
     return null
   }
-  const rawPending = sessionStorage.getItem(EWebRedirectStorage.pending)
-  sessionStorage.removeItem(EWebRedirectStorage.result)
-  sessionStorage.removeItem(EWebRedirectStorage.pending)
+  const rawPending = sessionStorage.getItem(EKeys.pending)
+  sessionStorage.removeItem(EKeys.result)
+  sessionStorage.removeItem(EKeys.pending)
 
-  const posted = readJsonObject(rawResult) as TPostedResult | null
+  const posted = readJsonObject(rawResult)
   if (!posted) {
-    return failedResponse('Apple sign-in returned a result that this page could not read.')
+    return failure('Apple sign-in returned a result that this page could not read.')
   }
-
   const pending = readJsonObject(rawPending)
-  if (!pending || typeof pending.state !== 'string' || typeof pending.rawNonce !== 'string') {
-    return failedResponse(
+  if (typeof pending?.state !== 'string' || typeof pending.rawNonce !== 'string') {
+    return failure(
       'Apple sign-in returned to a tab with no pending sign-in. Start the sign-in again from this tab.'
     )
   }
   if (posted.state !== pending.state) {
-    return failedResponse('Apple sign-in returned a state that does not match this page.')
+    return failure('Apple sign-in returned a state that does not match this page.')
   }
-
   if (typeof posted.error === 'string' && posted.error) {
-    if (/cancel|closed|access_denied/i.test(posted.error)) {
-      return { type: 'cancelled' }
-    }
-
-    return failedResponse(`Apple sign-in failed: ${posted.error}`, EAppleAuthErrorCode.Unknown)
+    return /cancel|closed|access_denied/i.test(posted.error)
+      ? { type: 'cancelled' }
+      : failure(`Apple sign-in failed: ${posted.error}`, ECode.Unknown)
+  }
+  const identityToken = asString(posted.id_token)
+  if (!identityToken) {
+    return failure('Apple did not return an identity token.', ECode.MissingIdentityToken)
   }
 
-  if (typeof posted.id_token !== 'string' || !posted.id_token) {
-    return failedResponse(
-      'Apple did not return an identity token.',
-      EAppleAuthErrorCode.MissingIdentityToken
-    )
-  }
-
-  const credential = toAppleCredential(
+  const data = toAppleCredential(
     {
-      identityToken: posted.id_token,
+      identityToken,
       authorizationCode: typeof posted.code === 'string' ? posted.code : null,
-      state: posted.state,
-      ...parsePostedUser(posted.user),
-      realUserStatus: 'unknown',
+      state: pending.state,
+      ...profile(readJsonObject(posted.user)),
     },
     pending.rawNonce
   )
 
-  return { type: 'success', data: enrichUserFromToken(credential) }
-}
-
-// MARK: - Availability
-
-/** True when a browser `document` exists. The Apple JS SDK itself loads on the first sign-in. */
-export function isWebAppleAvailable(): boolean {
-  return typeof document !== 'undefined'
+  return { type: 'success', data }
 }

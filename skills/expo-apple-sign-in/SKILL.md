@@ -5,7 +5,7 @@ license: MIT
 compatibility: Expo SDK 58 apps built as development or release builds (Expo Go cannot load the native module). Android and web need an Apple Services ID and an HTTPS redirect URI.
 metadata:
   author: massimodeluisa
-  version: "1.2.0"
+  version: "1.2.1"
   website: https://exsi.smartsquad.io
   repository: https://github.com/smartsquad/expo-apple-sign-in
   npm: https://www.npmjs.com/package/expo-apple-sign-in
@@ -97,11 +97,11 @@ if (isSuccessResponse(response)) {
 - `AppleAuth.request(options?)` never throws for cancel or failure. It resolves `{ type: 'success', data }`, `{ type: 'cancelled' }`, or `{ type: 'error', code, message, cause? }`.
 - Options: `nonce` (raw, generated when omitted), `state` (generated when omitted), `scopes`.
 - Credential: `identityToken`, `authorizationCode` (or null), `nonce` (raw), `state`, `realUserStatus`, and `user` with `id`, `email`, `givenName`, `familyName`, `middleName`, `namePrefix`, `nameSuffix`, `nickname` (each may be null).
-- Apple sends name and email only on the first authorization. Store them then. The name is never in the token. `user.id` and `user.email` are filled from the token when possible.
+- Save the person’s name when Apple first supplies it. Later sign-ins can still have an email address. The library reads missing `user.id` and `user.email` from the identity token when possible. The token never carries the name.
 - Only iOS fills `middleName`, `namePrefix`, `nameSuffix`, and `nickname`. Only iOS reports `realUserStatus`. Other platforms return `'unknown'`.
 - `AppleAuth.isAvailable()` returns `Promise<boolean>`.
 - `AppleAuth.getCurrentCredential()` returns the last credential, kept in memory only.
-- `AppleAuth.signOut()` only clears that in-memory credential. Apple has no client-side sign-out, so also end the Supabase, Clerk, or Firebase session.
+- `AppleAuth.signOut()` clears that credential and any unread web redirect result. Apple has no client-side sign-out, so also end the Supabase, Clerk, or Firebase session.
 - `generateNonce` and `sha256Hex` are exported for servers or custom flows.
 
 ## Button and hook
@@ -121,8 +121,8 @@ import { AppleButton } from 'expo-apple-sign-in'
 - `AppleButton` props: `buttonStyle` (`'black' | 'white' | 'whiteOutline'`), `buttonType` (`'signIn' | 'continue' | 'signUp'`), `label`, `cornerRadius`, `height`, `width`, `disabled`, `style`, `textStyle`, `onSuccess(credential)`, `onError(error)`, `onCancel()`, `onPress`, `children`.
 - `onPress` takes over the press. The button then does not sign in by itself.
 - `children` replaces the Apple mark and the label. Other `Pressable` props such as `testID` pass through. `APPLE_BUTTON_HEIGHT` is exported.
-- To run an adapter from the button, pass `onPress={() => signInWithSupabase(supabase)}`. Do not call an adapter from `onSuccess`: the button has already signed in, and the adapter would start a second sign-in.
-- `useAppleAuth(options?)` takes the config fields plus `treatCancelAsError` (default false).
+- Run an adapter from a custom `onPress`, catch rejections and set `disabled` while it runs. Calling an adapter from `onSuccess` asks Apple to sign in twice. A disabled button still handles a web redirect, so wait for the provider to load before mounting the button.
+- `useAppleAuth(options?)` updates the shared configuration. Loading and errors belong to each hook. Catch the `signIn` rejection even if you render `error`. Cancellation returns `null` unless you set `treatCancelAsError: true`.
 - It returns `signIn(options?)` (the credential, or null on cancel unless `treatCancelAsError`), `signOut()`, `credential`, `isLoading`, `error`, `isAvailable`, and `isConfigured`. It clears `credential` when Apple revokes it on iOS.
 
 ## Providers
@@ -132,43 +132,30 @@ Every adapter runs `AppleAuth.signIn()` first and throws `ERR_MISSING_IDENTITY_T
 Supabase (`expo-apple-sign-in/supabase` or the package root):
 
 ```ts
+import type { AuthTokenResponse } from '@supabase/supabase-js'
 import { signInWithSupabase } from 'expo-apple-sign-in'
 
 const { credential, data } = await signInWithSupabase(supabase)
+const { error } = data as AuthTokenResponse
+if (error) {
+  throw error
+}
 ```
 
 It calls `supabase.auth.signInWithIdToken({ provider: 'apple', token, nonce })`. In the Supabase Apple provider, the Client IDs field must list every bundle ID (and variants such as `.dev`) and the Services ID, because Supabase checks the token `aud` against it.
 
-Clerk (strategy `oauth_token_apple`, Clerk does not need the nonce):
+Clerk uses `oauth_token_apple` and reads the identity token. The adapter sends no raw nonce to Clerk. Take `signIn` and `signUp` from `@clerk/expo/legacy`. Mount the button after **both** hooks report `isLoaded`, as in the [Clerk example](https://exsi.smartsquad.io/providers/clerk.html#sign-in-with-apple).
 
-```tsx
-import { useSignIn, useSignUp } from '@clerk/expo/legacy'
-import { AppleButton, isCancelledError, signInWithClerk } from 'expo-apple-sign-in'
-import type { ReactElement } from 'react'
+```ts
+import { signInWithClerk } from 'expo-apple-sign-in'
 
-export function AppleSignIn(): ReactElement {
-  const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn()
-  const { isLoaded: isSignUpLoaded, signUp } = useSignUp()
-
-  const handlePress = async (): Promise<void> => {
-    if (!isSignInLoaded || !isSignUpLoaded) {
-      return
-    }
-
-    try {
-      await signInWithClerk({ signIn, signUp, setActive })
-    } catch (error) {
-      if (!isCancelledError(error)) {
-        console.warn(error)
-      }
-    }
-  }
-
-  return <AppleButton onPress={handlePress} disabled={!isSignInLoaded || !isSignUpLoaded} />
+const { createdSessionId } = await signInWithClerk({ signIn, signUp, setActive })
+if (!createdSessionId) {
+  throw new Error('Clerk did not create a session.')
 }
 ```
 
-Take `signIn` and `signUp` from `useSignIn()` and `useSignUp()` of `@clerk/expo/legacy`, and wait until both report `isLoaded`. `signInWithClerk` resolves `{ credential, createdSessionId }`, calls `setActive` when Clerk creates a session, and handles Clerk's transfer step.
+The adapter handles the transfer for returning users. When Clerk creates a session, the adapter awaits `setActive` if you supplied it.
 
 Firebase (`firebase/auth`):
 
@@ -206,7 +193,7 @@ export const POST = handleAppleWebRedirect
 - API routes need `web.output: "server"`, or `"static"` with `["expo-router", { "apiRoutes": true }]` in plugins. A static host cannot answer the POST (405 or 404).
 - After the return, `AppleButton` and `useAppleAuth` replay the result on mount. Without them, call `AppleAuth.signIn()` or the adapter at startup when `AppleAuth.hasWebRedirectResult()` is true.
 - The result lives in `sessionStorage` of the tab that started sign-in and is delivered once.
-- Allow `https://appleid.apple.com` in a Content Security Policy.
+- Allow `https://appleid.cdn-apple.com` for the popup script. A redirect navigates to `https://appleid.apple.com`, and the callback page needs permission to run its inline script.
 
 Full steps: https://exsi.smartsquad.io/setup/web.html
 
@@ -217,7 +204,7 @@ Full steps: https://exsi.smartsquad.io/setup/web.html
 
 ## Errors
 
-Every failure is an `AppleAuthError` with a `code`, `message`, and optional `cause`.
+`AppleAuth.signIn()` rejects with `AppleAuthError`. It has a `code`, `message` and optional `cause`. Preserve unknown native `ERR_*` codes. Handle provider errors separately.
 
 | Code | Meaning |
 |---|---|
@@ -233,15 +220,15 @@ Helpers: `isAppleAuthError(error)`, `isCancelledError(error)`, and the `AppleAut
 
 ## Verify on a server
 
-Send both `identityToken` and `nonce` to your server and check:
+Send the identity token over HTTPS. For a server-issued nonce, consume the pending attempt once and use its expected raw nonce. The server verifies these fields.
 
 1. The RS256 signature against the keys at `https://appleid.apple.com/auth/keys`.
 2. `iss` equals `https://appleid.apple.com`.
 3. `aud` equals the bundle ID for iOS tokens and the Services ID for Android and web tokens.
 4. `exp` is in the future.
-5. The `nonce` claim equals the SHA-256 hex digest of `credential.nonce`.
+5. The `nonce` claim equals the SHA-256 hex digest of the expected raw nonce.
 
-Use `sub` as the account key. Details: https://exsi.smartsquad.io/guides/backend.html
+Use the verified `sub` as the account key. For the [code exchange](https://exsi.smartsquad.io/guides/backend.html#exchange-the-authorization-code), include the original Return URL on Android and web. Omit it for native iOS.
 
 ## Test locally
 

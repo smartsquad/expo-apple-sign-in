@@ -1,191 +1,249 @@
+import * as fc from 'fast-check'
+
 import { signInWithClerk } from '../adapters/clerk'
 import { signInWithFirebase, toFirebaseAppleCredential } from '../adapters/firebase'
 import { signInWithSupabase } from '../adapters/supabase'
 import { AppleAuth } from '../apple-auth'
-import { EAppleAuthErrorCode } from '../errors'
-import type { TAppleCredential } from '../types'
+import { toAppleCredential } from '../credential'
+import { AppleAuthError, EAppleAuthErrorCode } from '../errors'
+import { scopes, text } from './mocks/runtime'
 
-const credential: TAppleCredential = {
-  identityToken: 'apple.jwt.token',
-  authorizationCode: 'code',
-  nonce: 'raw-nonce',
-  state: 'state',
-  user: {
-    id: 'u1',
-    email: 'a@b.c',
-    givenName: 'Ada',
-    familyName: 'Lovelace',
-    middleName: null,
-    namePrefix: null,
-    nameSuffix: null,
-    nickname: null,
-  },
-  realUserStatus: 'likelyReal',
+jest.mock('../apple-auth', () => ({ AppleAuth: { signIn: jest.fn() } }))
+
+const signIn = jest.mocked(AppleAuth.signIn)
+const name = fc.option(text)
+const credentials = fc
+  .record({ givenName: name, familyName: name, token: text, nonce: text })
+  .map(({ givenName, familyName, token, nonce }) =>
+    toAppleCredential({ identityToken: 'id.' + token, givenName, familyName }, nonce)
+  )
+
+it('forwards options and sends the raw nonce and identity token to each provider in its own format', async () => {
+  await fc.assert(
+    fc.asyncProperty(
+      credentials,
+      scopes,
+      text,
+      fc.jsonValue(),
+      async (credential, requested, state, data) => {
+        signIn.mockReset().mockResolvedValue(credential)
+        const options = { nonce: credential.nonce, scopes: requested, state }
+        const exchange = jest.fn().mockResolvedValue(data)
+        const { identityToken: token, nonce } = credential
+        const firebase = { providerId: 'apple.com', token, rawNonce: nonce }
+        expect(toFirebaseAppleCredential(credential)).toEqual(firebase)
+        await expect(signInWithFirebase(exchange, options)).resolves.toEqual({ credential, data })
+        await expect(
+          signInWithSupabase({ auth: { signInWithIdToken: exchange } }, options)
+        ).resolves.toEqual({ credential, data })
+        expect(exchange.mock.calls).toEqual([[firebase], [{ provider: 'apple', token, nonce }]])
+        expect(signIn.mock.calls).toEqual([[options], [options]])
+      }
+    )
+  )
+})
+
+it.each(['signup', 'transfer', 'fallback', 'restricted'])(
+  'handles Clerk %s and activates only the session created by that branch',
+  async (flow) => {
+    await fc.assert(
+      fc.asyncProperty(
+        credentials,
+        fc.option(text),
+        fc.boolean(),
+        async (credential, session, activate) => {
+          signIn.mockResolvedValue(credential)
+          const denied = new Error('sign-up failed')
+          const setActive = jest.fn()
+          const signUp = {
+            create: jest.fn(),
+            createdSessionId: flow === 'signup' ? session : 'unused',
+            verifications: {
+              externalAccount: { status: flow === 'transfer' ? 'transferable' : null },
+            },
+          }
+          const returning = {
+            create: jest.fn(async () => {
+              returning.createdSessionId = session
+            }),
+            createdSessionId: null as string | null,
+            firstFactorVerification: { status: flow === 'restricted' ? 'transferable' : null },
+          }
+          if (flow === 'fallback' || flow === 'restricted') {
+            signUp.create.mockRejectedValue(denied)
+          }
+          const options = { nonce: credential.nonce }
+          const result = signInWithClerk(
+            { signUp, signIn: returning, setActive: activate ? setActive : undefined },
+            options
+          )
+          if (flow === 'restricted') {
+            await expect(result).rejects.toBe(denied)
+          } else {
+            await expect(result).resolves.toEqual({ credential, createdSessionId: session })
+          }
+          const token = { strategy: 'oauth_token_apple', token: credential.identityToken }
+          expect(signIn).toHaveBeenLastCalledWith(options)
+          expect(signUp.create.mock.calls).toEqual([
+            [
+              {
+                ...token,
+                firstName: credential.user.givenName ?? undefined,
+                lastName: credential.user.familyName ?? undefined,
+              },
+            ],
+          ])
+          expect(returning.create.mock.calls).toEqual(
+            flow === 'signup' ? [] : [[flow === 'transfer' ? { transfer: true } : token]]
+          )
+          expect(setActive.mock.calls).toEqual(
+            activate && session && flow !== 'restricted' ? [[{ session }]] : []
+          )
+        }
+      ),
+      {
+        numRuns: 30,
+        examples: [[toAppleCredential({ identityToken: 'token' }, 'raw'), null, true]],
+      }
+    )
+  }
+)
+
+it('checks the Clerk activation model across all 128 combinations of branch and session flags', async () => {
+  signIn.mockResolvedValue(toAppleCredential({ identityToken: 'token' }, 'raw'))
+  for (let mask = 0; mask < 128; mask++) {
+    const [signedUp, transfer, signedIn, restricted, enabled, newId, oldId] = Array.from(
+      { length: 7 },
+      (_, bit) => Boolean(mask & (1 << bit))
+    )
+    const denied = new Error('registration denied')
+    const failed = new Error('sign-in failed')
+    const signUp = {
+      create: signedUp ? jest.fn() : jest.fn().mockRejectedValue(denied),
+      verifications: { externalAccount: { status: transfer ? 'transferable' : null } },
+      createdSessionId: newId ? 'new' : null,
+    }
+    const returning = {
+      create: signedIn ? jest.fn() : jest.fn().mockRejectedValue(failed),
+      firstFactorVerification: { status: restricted ? 'transferable' : null },
+      createdSessionId: oldId ? 'existing' : null,
+    }
+    const setActive = jest.fn()
+    const result = signInWithClerk({
+      signUp,
+      signIn: returning,
+      setActive: enabled ? setActive : undefined,
+    })
+    const newAccount = signedUp && !transfer
+    const existing = signedIn && ((signedUp && transfer) || (!signedUp && !restricted))
+    const session = newAccount && newId ? 'new' : existing && oldId ? 'existing' : null
+    if (newAccount || existing) {
+      await expect(result).resolves.toMatchObject({ createdSessionId: session })
+    } else {
+      await expect(result).rejects.toBe(signedIn ? denied : failed)
+    }
+    expect(returning.create).toHaveBeenCalledTimes(newAccount ? 0 : 1)
+    expect(setActive.mock.calls).toEqual(enabled && session ? [[{ session }]] : [])
+  }
+})
+
+function allProviders(exchange: jest.Mock) {
+  return [
+    signInWithFirebase(exchange),
+    signInWithSupabase({ auth: { signInWithIdToken: exchange } }),
+    signInWithClerk({
+      signUp: { create: exchange },
+      signIn: { create: exchange },
+      setActive: exchange,
+    }),
+  ]
 }
 
-jest.mock('../apple-auth', () => ({
-  AppleAuth: {
-    signIn: jest.fn(),
-  },
-}))
-
-const signIn = AppleAuth.signIn as jest.Mock
-
-beforeEach(() => {
-  signIn.mockReset()
-  signIn.mockResolvedValue(credential)
-})
-
-describe('signInWithSupabase', () => {
-  it('sends the identity token and the raw nonce', async () => {
-    const signInWithIdToken = jest.fn().mockResolvedValue({ session: { access_token: 's' } })
-    const result = await signInWithSupabase({ auth: { signInWithIdToken } })
-
-    expect(signInWithIdToken).toHaveBeenCalledWith({
-      provider: 'apple',
-      token: 'apple.jwt.token',
-      nonce: 'raw-nonce',
-    })
-    expect(result.credential).toEqual(credential)
-  })
-})
-
-describe('signInWithClerk', () => {
-  it('creates a sign-up with the Apple token and name', async () => {
-    const signUp = { create: jest.fn().mockResolvedValue({}), createdSessionId: 'sess_1' }
-    const signInResource = { create: jest.fn(), createdSessionId: null }
-    const setActive = jest.fn()
-
-    const result = await signInWithClerk({ signIn: signInResource, signUp, setActive })
-
-    expect(signUp.create).toHaveBeenCalledWith({
-      strategy: 'oauth_token_apple',
-      token: 'apple.jwt.token',
-      firstName: 'Ada',
-      lastName: 'Lovelace',
-    })
-    expect(setActive).toHaveBeenCalledWith({ session: 'sess_1' })
-    expect(result.createdSessionId).toBe('sess_1')
-  })
-
-  it('falls back to sign-in when sign-up throws', async () => {
-    const signUp = {
-      create: jest.fn().mockRejectedValue(new Error('exists')),
-      createdSessionId: null,
-    }
-    const signInResource = { create: jest.fn().mockResolvedValue({}), createdSessionId: 'sess_2' }
-
-    const result = await signInWithClerk({ signIn: signInResource, signUp })
-    expect(signInResource.create).toHaveBeenCalledWith({
-      strategy: 'oauth_token_apple',
-      token: 'apple.jwt.token',
-    })
-    expect(result.createdSessionId).toBe('sess_2')
-  })
-
-  it('completes the transfer flow for an existing Apple user', async () => {
-    const signUp = {
-      create: jest.fn().mockResolvedValue({}),
-      createdSessionId: null,
-      verifications: { externalAccount: { status: 'transferable' } },
-    }
-    const signInResource: { create: jest.Mock; createdSessionId: string | null } = {
-      create: jest.fn().mockImplementation(async () => {
-        signInResource.createdSessionId = 'sess_3'
-      }),
-      createdSessionId: null,
-    }
-    const setActive = jest.fn()
-
-    const result = await signInWithClerk({ signIn: signInResource, signUp, setActive })
-
-    expect(signInResource.create).toHaveBeenCalledWith({ transfer: true })
-    expect(setActive).toHaveBeenCalledWith({ session: 'sess_3' })
-    expect(result.createdSessionId).toBe('sess_3')
-  })
-
-  it('rethrows the sign-up error when sign-in can only transfer', async () => {
-    const signUpError = new Error('sign-ups restricted')
-    const signUp = { create: jest.fn().mockRejectedValue(signUpError), createdSessionId: null }
-    const signInResource = {
-      create: jest.fn().mockResolvedValue({}),
-      createdSessionId: null,
-      firstFactorVerification: { status: 'transferable' },
-    }
-    const setActive = jest.fn()
-
-    await expect(signInWithClerk({ signIn: signInResource, signUp, setActive })).rejects.toBe(
-      signUpError
+it('never calls a provider when Apple returns no usable token or rejects the request', async () => {
+  const exchange = jest.fn()
+  for (const identityToken of [undefined, null, '', ' ', '\n\t']) {
+    const credential = toAppleCredential({ identityToken: 'id' }, 'n')
+    Reflect.set(credential, 'identityToken', identityToken)
+    signIn.mockResolvedValue(credential)
+    const providers = ['Firebase', 'Supabase', 'Clerk']
+    await Promise.all(
+      allProviders(exchange).map((request, index) =>
+        expect(request).rejects.toMatchObject({
+          code: EAppleAuthErrorCode.MissingIdentityToken,
+          message: expect.stringContaining(providers[index]),
+        })
+      )
     )
-    expect(setActive).not.toHaveBeenCalled()
-  })
+  }
+  for (const code of Object.values(EAppleAuthErrorCode)) {
+    const cause = new AppleAuthError(code, 'Apple rejected the request')
+    signIn.mockRejectedValue(cause)
+    await Promise.all(allProviders(exchange).map((request) => expect(request).rejects.toBe(cause)))
+  }
+  expect(exchange).not.toHaveBeenCalled()
 })
 
-describe('toFirebaseAppleCredential', () => {
-  it('exposes token + rawNonce for OAuthProvider', () => {
-    expect(toFirebaseAppleCredential(credential)).toEqual({
-      providerId: 'apple.com',
-      token: 'apple.jwt.token',
-      rawNonce: 'raw-nonce',
+it.each([null, undefined])('accepts absent Clerk verification details (%s)', async (missing) => {
+  signIn.mockResolvedValue(toAppleCredential({ identityToken: 'token' }, 'raw'))
+  const signUp = {
+    create: jest.fn().mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('restricted')),
+    verifications: { externalAccount: missing },
+    createdSessionId: 'new',
+  }
+  const returning = { create: jest.fn(), firstFactorVerification: missing, createdSessionId: 'old' }
+  const setActive = jest.fn()
+  const params = { signUp, signIn: returning, setActive }
+  await expect(signInWithClerk(params)).resolves.toMatchObject({ createdSessionId: 'new' })
+  expect(returning.create).not.toHaveBeenCalled()
+  await expect(signInWithClerk(params)).resolves.toMatchObject({ createdSessionId: 'old' })
+  expect(returning.create.mock.calls).toEqual([[{ strategy: 'oauth_token_apple', token: 'token' }]])
+  expect(setActive.mock.calls).toEqual([[{ session: 'new' }], [{ session: 'old' }]])
+})
+
+it('preserves provider rejections and a resolved Supabase error without retrying Apple', async () => {
+  await fc.assert(
+    fc.asyncProperty(credentials, text, async (credential, message) => {
+      signIn.mockReset().mockResolvedValue(credential)
+      const error = new Error(message)
+      const result = { data: { session: null, user: null }, error }
+      const exchange = jest.fn().mockResolvedValueOnce(result).mockRejectedValue(error)
+      const client = { auth: { signInWithIdToken: exchange } }
+      expect((await signInWithSupabase(client)).data).toBe(result)
+      await expect(signInWithSupabase(client)).rejects.toBe(error)
+      await expect(signInWithFirebase(exchange)).rejects.toBe(error)
+      expect(exchange).toHaveBeenCalledTimes(3)
+      expect(signIn).toHaveBeenCalledTimes(3)
     })
-  })
+  )
 })
 
-describe('signInWithFirebase', () => {
-  it('passes the mapped credential to signInWithCredential', async () => {
-    const signInWithCredential = jest.fn().mockResolvedValue({ user: { uid: 'fb' } })
-    const result = await signInWithFirebase(signInWithCredential)
-
-    expect(signInWithCredential).toHaveBeenCalledWith({
-      providerId: 'apple.com',
-      token: 'apple.jwt.token',
-      rawNonce: 'raw-nonce',
-    })
-    expect(result.credential).toEqual(credential)
-    expect(result.data).toEqual({ user: { uid: 'fb' } })
-  })
-
-  it('forwards sign-in options to AppleAuth', async () => {
-    const signInWithCredential = jest.fn().mockResolvedValue({})
-    await signInWithFirebase(signInWithCredential, { nonce: 'custom', scopes: ['email'] })
-    expect(signIn).toHaveBeenCalledWith({ nonce: 'custom', scopes: ['email'] })
-  })
-})
-
-describe('adapter identity token guard', () => {
-  const emptyToken = { ...credential, identityToken: '' }
-
-  beforeEach(() => {
-    signIn.mockResolvedValue(emptyToken)
-  })
-
-  it('rejects Supabase exchange without a token', async () => {
-    try {
-      await signInWithSupabase({ auth: { signInWithIdToken: jest.fn() } })
-      throw new Error('expected supabase adapter to throw')
-    } catch (error) {
-      expect(error).toMatchObject({ code: EAppleAuthErrorCode.MissingIdentityToken })
-    }
-  })
-
-  it('rejects Clerk exchange without a token', async () => {
-    try {
-      await signInWithClerk({
-        signIn: { create: jest.fn() },
-        signUp: { create: jest.fn() },
-      })
-      throw new Error('expected clerk adapter to throw')
-    } catch (error) {
-      expect(error).toMatchObject({ code: EAppleAuthErrorCode.MissingIdentityToken })
-    }
-  })
-
-  it('rejects Firebase exchange without a token', async () => {
-    try {
-      await signInWithFirebase(jest.fn())
-      throw new Error('expected firebase adapter to throw')
-    } catch (error) {
-      expect(error).toMatchObject({ code: EAppleAuthErrorCode.MissingIdentityToken })
-    }
-  })
-})
+it.each(['transfer', 'fallback', 'activation'])(
+  'propagates the error from a failed Clerk %s without using an earlier session',
+  async (step) => {
+    await fc.assert(
+      fc.asyncProperty(credentials, text, async (credential, message) => {
+        signIn.mockReset().mockResolvedValue(credential)
+        const error = new Error(message)
+        const create = jest.fn()
+        if (step === 'fallback') {
+          create.mockRejectedValue(new Error('Sign-up unavailable'))
+        }
+        const signUp = {
+          create,
+          createdSessionId: 'new',
+          verifications: {
+            externalAccount: { status: step === 'transfer' ? 'transferable' : null },
+          },
+        }
+        const returning = { create: jest.fn().mockRejectedValue(error), createdSessionId: 'old' }
+        const setActive = jest.fn().mockRejectedValue(error)
+        await expect(signInWithClerk({ signUp, signIn: returning, setActive })).rejects.toBe(error)
+        expect(setActive.mock.calls).toEqual(step === 'activation' ? [[{ session: 'new' }]] : [])
+        expect(returning.create).toHaveBeenCalledTimes(step === 'activation' ? 0 : 1)
+        expect(create).toHaveBeenCalledTimes(1)
+        expect(signIn).toHaveBeenCalledTimes(1)
+      }),
+      { numRuns: 30 }
+    )
+  }
+)

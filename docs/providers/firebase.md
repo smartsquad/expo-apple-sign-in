@@ -20,6 +20,8 @@ Firebase compares the hash of `rawNonce` with the `nonce` claim in the token, so
 
 With the `firebase` package, create an `OAuthProvider('apple.com')` and build the credential from the token and raw nonce.
 
+If npm reports `EBADENGINE` for `@firebase/auth`, check `node --version` on your machine and in CI. The [Auth package](https://www.npmjs.com/package/@firebase/auth/v/1.13.13) installed with Firebase 13.5.1 requires Node 24.12.0 or later. The example below was bundled with Node 24.24.0.
+
 ::: code-group
 
 ```sh [npm]
@@ -70,8 +72,10 @@ const signInWithApple = (apple: TFirebaseAppleCredential): Promise<unknown> => {
 
 export function AppleSignIn(): ReactElement {
   const [message, setMessage] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
 
   const handlePress = async (): Promise<void> => {
+    setPending(true)
     setMessage(null)
     try {
       await signInWithFirebase(signInWithApple)
@@ -79,12 +83,14 @@ export function AppleSignIn(): ReactElement {
       if (!isCancelledError(error)) {
         setMessage(error instanceof Error ? error.message : 'Sign in with Apple failed.')
       }
+    } finally {
+      setPending(false)
     }
   }
 
   return (
     <View>
-      <AppleButton onPress={handlePress} />
+      <AppleButton onPress={handlePress} disabled={pending} />
       {message ? <Text>{message}</Text> : null}
     </View>
   )
@@ -110,8 +116,10 @@ const signInWithApple = (apple: TFirebaseAppleCredential): Promise<unknown> => {
 
 export function AppleSignIn(): ReactElement {
   const [message, setMessage] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
 
   const handlePress = async (): Promise<void> => {
+    setPending(true)
     setMessage(null)
     try {
       await signInWithFirebase(signInWithApple)
@@ -119,12 +127,14 @@ export function AppleSignIn(): ReactElement {
       if (!isCancelledError(error)) {
         setMessage(error instanceof Error ? error.message : 'Sign in with Apple failed.')
       }
+    } finally {
+      setPending(false)
     }
   }
 
   return (
     <View>
-      <AppleButton onPress={handlePress} />
+      <AppleButton onPress={handlePress} disabled={pending} />
       {message ? <Text>{message}</Text> : null}
     </View>
   )
@@ -133,7 +143,9 @@ export function AppleSignIn(): ReactElement {
 
 ## Use the pieces separately
 
-If you need the Apple credential before you decide to sign in with Firebase, call `AppleAuth.signIn()` yourself and map it with `toFirebaseAppleCredential`. The result has the same shape that `signInWithFirebase` passes to your function.
+If your button already gave you a credential through `onSuccess`, pass it to `toFirebaseAppleCredential` and use the same `signInWithApple` callback shown above. Calling `signInWithFirebase` here would open the Apple sheet again.
+
+You can also start the flow yourself and decide when to send the result to Firebase.
 
 ```ts [lib/apple-to-firebase.ts]
 import { AppleAuth, toFirebaseAppleCredential } from 'expo-apple-sign-in'

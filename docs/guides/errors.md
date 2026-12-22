@@ -1,49 +1,59 @@
 # Errors
 
-Every failure in `expo-apple-sign-in` reaches your code as an `AppleAuthError` with a stable `code`, whichever platform produced it. The iOS module, the Android module, and the web flow report errors differently, and the JavaScript layer converts them into the same seven codes, so one `switch` statement covers all three platforms. This page lists the codes, the fields of the error, the helper functions, and a pattern for handling the result.
+Choose how to handle a dismissal before you display an error. When the person closes Apple’s sheet, `AppleAuth.signIn()` rejects with `ERR_REQUEST_CANCELED`, `AppleAuth.request()` resolves with `{ type: 'cancelled' }`, and `AppleButton` calls `onCancel`. By default, the [hook](/guides/hook#cancel-behavior) returns `null` and leaves the screen clear.
 
 ## Codes
 
-The codes are available at runtime as `EAppleAuthErrorCode` (also exported as `AppleAuthErrorCode`), for example `EAppleAuthErrorCode.Canceled`. The type `TAppleAuthErrorCodeValue` (alias `AppleAuthErrorCodeValue`) is the union of the seven code strings.
+Use `EAppleAuthErrorCode` or its alias `AppleAuthErrorCode` to compare codes at runtime. The type `TAppleAuthErrorCodeValue`, also exported as `AppleAuthErrorCodeValue`, is the union of the seven values below.
 
-| Constant | Code | Meaning | Typical cause |
-|---|---|---|---|
-| `Canceled` | `ERR_REQUEST_CANCELED` | The person dismissed the sign-in. | iOS: the sheet was closed. Android: the close button or the system back action was used, the activity was destroyed before a result arrived, or the form posted to the redirect lacked `state` or carried none of `id_token`, `code`, and `user`. Web: Apple JS reported `popup_closed_by_user`, `user_cancelled_authorize`, or another code that contains `cancel` or `closed`. |
-| `Failed` | `ERR_REQUEST_FAILED` | The authorization attempt failed. | iOS: the system reported `failed`, `notHandled`, `notInteractive`, or `matchedExcludedCredential`, or, on SDKs that declare them, `credentialImport`, `credentialExport`, `preferSignInWithApple`, or `deviceNotConfiguredForPasskeyCreation`. iOS also uses this code when no active window was available to present the sheet. iOS and Android: a sign-in was already running, and the message says that a Sign in with Apple request is already in progress. Android: no application context was available. Web: the browser blocked the popup (`popup_blocked_by_browser`), and the message asks you to call `signIn` from a click handler. Any platform: no secure random source was available for the nonce or state. |
-| `NotConfigured` | `ERR_NOT_CONFIGURED` | Required configuration is missing or invalid. | Android and web: `clientId` or `redirectUri` was not set through `AppleAuth.configure`. Web: `redirectUri` is not an absolute URL, or its origin differs from the page origin. |
-| `NotAvailable` | `ERR_NOT_AVAILABLE` | Sign in with Apple cannot run on this device. | iOS and Android: the `ExpoAppleSignIn` native module is not linked (Expo Go, or a build made before the plugin was added). Web: there is no browser document, the Apple JS script failed to load, or it did not initialize. After a failed load, the next sign-in loads the script again. |
-| `MissingIdentityToken` | `ERR_MISSING_IDENTITY_TOKEN` | The result contained no identity token. | The native module or the Apple JS response returned no `id_token`. The error message names a cancel or a misconfigured Services ID or App ID as likely reasons. |
-| `InvalidResponse` | `ERR_INVALID_RESPONSE` | Apple's response was not usable. | iOS: the system reported `invalidResponse`, or returned a credential of an unexpected type. Android: the returned `state` differs from the one that was sent, or the form data posted to the redirect could not be read. |
-| `Unknown` | `ERR_REQUEST_UNKNOWN` | The failure matches no other code. | iOS: `ASAuthorizationError.unknown`, a code added by a later SDK, or an error that is not an `ASAuthorizationError`. Web: Apple JS rejected with a code the library does not map, and the message reads `Apple sign-in failed: <code>`. Any platform: an error with no recognizable code is normalized to this one. |
+| Constant | Code | When you’ll see it |
+|---|---|---|
+| `Canceled` | `ERR_REQUEST_CANCELED` | The person closed the sheet, popup or Android activity. Apple can also send `user_cancelled_authorize` on a redirect. |
+| `Failed` | `ERR_REQUEST_FAILED` | Another native request is running, the browser blocked the popup, or the redirect no longer matches a pending request. |
+| `NotConfigured` | `ERR_NOT_CONFIGURED` | The Services ID or Return URL is missing. On web the URL must use HTTPS and match the page’s origin. |
+| `NotAvailable` | `ERR_NOT_AVAILABLE` | The native module is missing, there’s no browser document, Apple JS failed to load, or the browser denied storage for a redirect. |
+| `MissingIdentityToken` | `ERR_MISSING_IDENTITY_TOKEN` | A reply contained only an authorization code, or the identity token was missing or blank. |
+| `InvalidResponse` | `ERR_INVALID_RESPONSE` | iOS returned an unexpected credential, or Android received an unreadable form or the wrong state. |
+| `Unknown` | `ERR_REQUEST_UNKNOWN` | Apple JS returned an unfamiliar error, or the native SDK raised an unrecognized exception. |
+
+Android treats a form as a cancellation when `state` is missing or all three of `id_token`, `code` and `user` are absent. On a web redirect, a missing or mismatched state produces `ERR_REQUEST_FAILED` even if Apple also sent a cancellation. The [web error table](/setup/web#errors-on-web) explains how to distinguish these cases.
+
+If you see `ERR_REQUEST_FAILED` before the sheet opens, check whether another request is running and whether the app has a window or an Android application context. The same code covers [native authorization failures](/reference/modules#how-errors-reach-javascript) and a missing source of secure randomness.
 
 ## AppleAuthError
 
-`AppleAuthError` extends `Error`. Its `name` is `'AppleAuthError'`, and it adds these fields.
+`AppleAuthError` extends `Error`. Its constructor is `new AppleAuthError(code, message, cause?)` and its `name` is `'AppleAuthError'`.
 
-| Field | Type | Description |
+| Field | Type | What it contains |
 |---|---|---|
-| `code` | `string` | One of the codes above. |
-| `message` | `string` | Human-readable description. |
-| `cause` | `unknown` | The original error when the library wrapped one: a native rejection, an Apple JS SDK error, or any other thrown value. `undefined` when the library raised the error itself. |
+| `code` | `string` | Usually one of the codes above. The library preserves other native `ERR_*` codes, so keep a default branch. |
+| `message` | `string` | A description of what went wrong. |
+| `cause` | `unknown` | The original rejection when the library wrapped one. A configuration error raised by the library may have no cause. |
 
-`AppleAuth.request` returns the same value as `cause` on its error response, and the `AppleAuthError` thrown by `AppleAuth.signIn` carries it too.
-
-The constructor signature is `new AppleAuthError(code: string, message: string, cause?: unknown)`.
+For failures, `AppleAuth.request()` includes the cause in the error response. `AppleAuth.signIn()` carries it on the thrown error. A cancellation has no cause in either public result.
 
 ## Helpers
 
-`isAppleAuthError(error)` is a type guard for `AppleAuthError`, based on `instanceof`.
+`isAppleAuthError(error)` tests whether the value is an instance of `AppleAuthError` and narrows its type. If the native bridge can no longer read the error’s prototype, the guard returns `false`.
 
-`isCancelledError(error)` returns `true` for a cancel. For an `AppleAuthError` it compares the code with `ERR_REQUEST_CANCELED`. For any other object with a `code` property it also accepts `ERR_CANCELED` and `1001` as alternative cancel codes.
+`isCancelledError(error)` checks the `code` property for `ERR_REQUEST_CANCELED`, `ERR_CANCELED` or the Apple cancellation code `1001`, as a number or a string.
 
-`normalizeAppleError(error)` converts anything into an `AppleAuthError`. It returns an existing `AppleAuthError` unchanged. For other objects, it applies these rules in order:
+`normalizeAppleError(error)` returns an existing `AppleAuthError` unchanged. For other values it applies the following rules in order.
 
-1. If the `code`, `name`, or `message` text contains "cancel" (case-insensitive), the result has the code `ERR_REQUEST_CANCELED`.
-2. If `code` is a string that starts with `ERR_`, the result keeps that code and message.
-3. If the message has the shape `ERR_SOMETHING: text`, the code and text are split apart. This is the older Android form, still parsed as a fallback for errors that arrive without a `code`.
-4. Otherwise the result has the code `ERR_REQUEST_UNKNOWN`.
+1. If `code` is `1001` or `'1001'`, or if `code`, `name` or `message` contains “cancel” in any case, the result has the code `ERR_REQUEST_CANCELED`.
+2. If `code` starts with `ERR_`, the result keeps that code and the message when available.
+3. For an older Android message such as `ERR_REQUEST_FAILED: details`, the library separates the code from the text.
+4. Anything else becomes `ERR_REQUEST_UNKNOWN`.
 
-The same function runs inside `AppleAuth.signIn`, `AppleAuth.request`, the [hook](/guides/hook), and the [button](/guides/button), so errors you receive from them already carry a normalized code.
+## When the provider rejects the credential
+
+Apple can finish sign-in while your app still has no session. Once the adapter starts the exchange, your provider’s error handling applies.
+
+- [Supabase](/providers/supabase#sign-in-with-the-adapter) can resolve with an error. Check `data.error` before using the session or saving the person’s name.
+- [Firebase](/providers/firebase) passes a rejected exchange back to your handler. Catch it around `signInWithFirebase`.
+- [Clerk](/providers/clerk#how-an-existing-apple-user-gets-a-session) can return `createdSessionId: null`. Check the ID before navigating. A failed transfer or `setActive` call rejects the adapter’s promise.
+
+A custom `onPress` owns these outcomes. The button’s `onError` handles its built-in Apple flow.
 
 ## Handle errors
 
@@ -65,7 +75,7 @@ export async function signInOrExplain(): Promise<TAppleCredential | null> {
           console.warn('Set clientId and redirectUri with AppleAuth.configure.')
           break
         case EAppleAuthErrorCode.NotAvailable:
-          console.warn('Sign in with Apple is not available here. Use a development build.')
+          console.warn('Sign in with Apple is unavailable in this environment.')
           break
         default:
           console.warn(`${error.code}: ${error.message}`)

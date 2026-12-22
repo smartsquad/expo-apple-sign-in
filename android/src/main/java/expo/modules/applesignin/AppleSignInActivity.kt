@@ -34,7 +34,6 @@ class AppleSignInActivity : AppCompatActivity() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var finished = false
   private lateinit var redirectUri: Uri
-  private lateinit var expectedState: String
   private lateinit var webView: WebView
 
   @SuppressLint("SetJavaScriptEnabled")
@@ -45,15 +44,14 @@ class AppleSignInActivity : AppCompatActivity() {
     val redirect = intent.getStringExtra(AppleSignInCoordinator.EXTRA_REDIRECT_URI)
     val nonce = intent.getStringExtra(AppleSignInCoordinator.EXTRA_NONCE)
     val state = intent.getStringExtra(AppleSignInCoordinator.EXTRA_STATE) ?: "state"
-    val scopes = intent.getStringExtra(AppleSignInCoordinator.EXTRA_SCOPES) ?: "name email"
+    val scopes = intent.getStringExtra(AppleSignInCoordinator.EXTRA_SCOPES).orEmpty().ifBlank { "name email" }
 
     if (clientId.isNullOrBlank() || redirect.isNullOrBlank()) {
-      finishWithError(AppleAuthNativeError("ERR_NOT_CONFIGURED", "Missing Apple Services ID or redirect URI."))
+      finishSignIn(Result.failure(AppleAuthNativeError("ERR_NOT_CONFIGURED", "Missing Apple Services ID or redirect URI.")))
       return
     }
 
     redirectUri = Uri.parse(redirect)
-    expectedState = state
 
     val authorize = Uri.parse("https://appleid.apple.com/auth/authorize").buildUpon().apply {
       appendQueryParameter("client_id", clientId)
@@ -74,21 +72,18 @@ class AppleSignInActivity : AppCompatActivity() {
       setBackgroundColor(Color.WHITE)
     }
 
-    val interceptor = FormInterceptor(expectedState) { result ->
-      mainHandler.post {
-        result.fold(
-          onSuccess = { finishWithSuccess(it) },
-          onFailure = { finishWithError(it) },
-        )
-      }
+    val interceptor = FormInterceptor(state) { result ->
+      mainHandler.post { finishSignIn(result) }
     }
     webView.addJavascriptInterface(interceptor, FormInterceptor.NAME)
     webView.webViewClient = object : WebViewClient() {
       override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-        if (request?.method == "POST" && isRedirect(request.url)) {
+        if (request?.method == "POST" && request.url.matchesRedirect(redirectUri)) {
           mainHandler.post {
-            view?.stopLoading()
-            view?.evaluateJavascript(FormInterceptor.JS_TO_INJECT, null)
+            if (!finished) {
+              view?.stopLoading()
+              view?.evaluateJavascript(FormInterceptor.JS_TO_INJECT, null)
+            }
           }
         }
         return super.shouldInterceptRequest(view, request)
@@ -106,7 +101,7 @@ class AppleSignInActivity : AppCompatActivity() {
       setBackgroundColor(Color.TRANSPARENT)
       setColorFilter(Color.DKGRAY)
       contentDescription = "Close"
-      setOnClickListener { finishCanceled() }
+      setOnClickListener { finishSignIn() }
     }
     root.addView(
       close,
@@ -118,7 +113,6 @@ class AppleSignInActivity : AppCompatActivity() {
     )
 
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars = true
     ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
       val bars = insets.getInsets(
         WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()
@@ -128,13 +122,14 @@ class AppleSignInActivity : AppCompatActivity() {
     }
 
     setContentView(root)
+    WindowInsetsControllerCompat(window, root).isAppearanceLightStatusBars = true
     ViewCompat.requestApplyInsets(root)
 
     onBackPressedDispatcher.addCallback(
       this,
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
-          finishCanceled()
+          finishSignIn()
         }
       }
     )
@@ -142,8 +137,7 @@ class AppleSignInActivity : AppCompatActivity() {
 
   override fun onDestroy() {
     if (!finished) {
-      finished = true
-      AppleSignInCoordinator.cancel()
+      finishSignIn(close = false)
     }
     if (::webView.isInitialized) {
       (webView.parent as? ViewGroup)?.removeView(webView)
@@ -152,37 +146,20 @@ class AppleSignInActivity : AppCompatActivity() {
     super.onDestroy()
   }
 
-  private fun finishWithSuccess(record: AppleCredentialRecord) {
-    if (finished) return
+  private fun finishSignIn(result: Result<AppleCredentialRecord> = canceledSignIn(), close: Boolean = true) {
+    if (finished) {
+      return
+    }
     finished = true
-    AppleSignInCoordinator.complete(record)
-    finish()
-  }
-
-  private fun finishWithError(error: Throwable) {
-    if (finished) return
-    finished = true
-    AppleSignInCoordinator.fail(error)
-    finish()
-  }
-
-  private fun finishCanceled() {
-    if (finished) return
-    finished = true
-    AppleSignInCoordinator.cancel()
-    finish()
-  }
-
-  /**
-   * True when [url] has the configured redirect's scheme, host, port, and path.
-   * Trailing slashes, the query, and the fragment are ignored.
-   */
-  private fun isRedirect(url: Uri): Boolean {
-    return url.scheme == redirectUri.scheme &&
-      url.host == redirectUri.host &&
-      url.port == redirectUri.port &&
-      (url.path?.trimEnd('/') ?: "") == (redirectUri.path?.trimEnd('/') ?: "")
+    AppleSignInCoordinator.finish(intent.getStringExtra(AppleSignInCoordinator.EXTRA_REQUEST_ID), result)
+    if (close) {
+      finish()
+    }
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }
+
+internal fun Uri.matchesRedirect(expected: Uri): Boolean =
+  scheme == expected.scheme && host == expected.host && port == expected.port &&
+    path.orEmpty().trimEnd('/') == expected.path.orEmpty().trimEnd('/')

@@ -27,7 +27,7 @@ On web the library has no native module. By default it drives Apple's JavaScript
 
 `AppleAuth.isAvailable()` returns `true` whenever the code runs with a browser `document`, and `false` where there is none, such as in Node. It does not check that Apple's script can load, so a `true` result does not guarantee that sign-in will start.
 
-The first call to `AppleAuth.signIn()` adds a `<script>` tag for `https://appleid.apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js` to the page, or waits for that tag if the page already includes it. If the script fails to load, sign-in rejects with `ERR_NOT_AVAILABLE` and the message `Failed to load the Apple JS SDK.`, and the library removes the tag so the next call tries to load the script again. A site that sends a Content Security Policy must allow scripts from `https://appleid.apple.com`.
+For popups, the library loads [Apple JS](/setup/web#how-popup-sign-in-works) from `https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js`. Include that host in your site’s `script-src` policy. A failed script load produces `ERR_NOT_AVAILABLE`. The next press retries the load.
 
 In popup mode the library calls Apple JS with `usePopup: true`, so Apple's sign-in page opens in a popup window and the result returns to the page that started it. Browsers block a popup that no user gesture opened, so call `AppleAuth.signIn()` from a click or press handler. The library passes `redirectUri` to Apple JS unchanged.
 

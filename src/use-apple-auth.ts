@@ -1,23 +1,21 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Platform } from 'react-native'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
-import {
-  AppleAuth,
-  claimWebRedirectReplay,
-  peekCurrentCredential,
-  subscribeToConfig,
-} from './apple-auth'
+import { AppleAuth, claimWebRedirectReplay, getAuthSnapshot, subscribeToAuth } from './apple-auth'
 import { AppleAuthError, isCancelledError, normalizeAppleError } from './errors'
 import type {
-  TAppleCredential,
   TAppleScope,
   TAppleSignInOptions,
   TUseAppleAuthOptions,
   TUseAppleAuthResult,
 } from './types'
 
-function getIsConfigured(): boolean {
-  return AppleAuth.isConfigured()
+/** The first mounted consumer claims the result, including under Strict Mode. */
+export function useWebRedirectReplay(replay: () => Promise<unknown>): void {
+  useEffect(() => {
+    if (claimWebRedirectReplay()) {
+      replay().catch(() => {})
+    }
+  }, [replay])
 }
 
 /**
@@ -31,20 +29,24 @@ function getIsConfigured(): boolean {
 export function useAppleAuth(options: TUseAppleAuthOptions = {}): TUseAppleAuthResult {
   const { treatCancelAsError = false, clientId, redirectUri, scopes, webMode } = options
   const scopesKey = scopes ? scopes.join(',') : undefined
-  const [credential, setCredential] = useState<TAppleCredential | null>(() =>
-    peekCurrentCredential()
+  const { credential, isConfigured } = useSyncExternalStore(
+    subscribeToAuth,
+    getAuthSnapshot,
+    getAuthSnapshot
   )
-  const [isLoading, setIsLoading] = useState(false)
+  const [pending, setPending] = useState(0)
   const [error, setError] = useState<AppleAuthError | null>(null)
   const [isAvailable, setIsAvailable] = useState(false)
-  const isConfigured = useSyncExternalStore(subscribeToConfig, getIsConfigured, getIsConfigured)
 
   useEffect(() => {
-    let nextScopes: TAppleScope[] | undefined
-    if (scopesKey !== undefined) {
-      nextScopes = scopesKey === '' ? [] : (scopesKey.split(',') as TAppleScope[])
-    }
-    if (clientId || redirectUri || nextScopes || webMode) {
+    if (
+      clientId !== undefined ||
+      redirectUri !== undefined ||
+      scopesKey !== undefined ||
+      webMode !== undefined
+    ) {
+      const nextScopes =
+        scopesKey === '' ? [] : (scopesKey?.split(',') as TAppleScope[] | undefined)
       AppleAuth.configure({ clientId, redirectUri, scopes: nextScopes, webMode })
     }
   }, [clientId, redirectUri, scopesKey, webMode])
@@ -52,14 +54,10 @@ export function useAppleAuth(options: TUseAppleAuthOptions = {}): TUseAppleAuthR
   useEffect(() => {
     let cancelled = false
     AppleAuth.isAvailable()
+      .catch(() => false)
       .then((value) => {
         if (!cancelled) {
           setIsAvailable(value)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setIsAvailable(false)
         }
       })
 
@@ -69,23 +67,17 @@ export function useAppleAuth(options: TUseAppleAuthOptions = {}): TUseAppleAuthR
   }, [])
 
   useEffect(() => {
-    const subscription = AppleAuth.addRevokeListener(() => {
-      AppleAuth.signOut()
-      setCredential(null)
-    })
+    const subscription = AppleAuth.addRevokeListener(AppleAuth.signOut)
 
     return () => subscription.remove()
   }, [])
 
   const signIn = useCallback(
     async (signInOptions?: TAppleSignInOptions) => {
-      setIsLoading(true)
+      setPending((count) => count + 1)
       setError(null)
       try {
-        const next = await AppleAuth.signIn(signInOptions)
-        setCredential(next)
-
-        return next
+        return await AppleAuth.signIn(signInOptions)
       } catch (caught) {
         const normalized = normalizeAppleError(caught)
         if (isCancelledError(normalized) && !treatCancelAsError) {
@@ -94,27 +86,16 @@ export function useAppleAuth(options: TUseAppleAuthOptions = {}): TUseAppleAuthR
         setError(normalized)
         throw normalized
       } finally {
-        setIsLoading(false)
+        setPending((count) => count - 1)
       }
     },
     [treatCancelAsError]
   )
 
-  const signInRef = useRef(signIn)
-
-  useEffect(() => {
-    signInRef.current = signIn
-  })
-
-  useEffect(() => {
-    if (Platform.OS === 'web' && claimWebRedirectReplay()) {
-      signInRef.current().catch(() => {})
-    }
-  }, [])
+  useWebRedirectReplay(signIn)
 
   const signOut = useCallback(async () => {
     await AppleAuth.signOut()
-    setCredential(null)
     setError(null)
   }, [])
 
@@ -122,7 +103,7 @@ export function useAppleAuth(options: TUseAppleAuthOptions = {}): TUseAppleAuthR
     signIn,
     signOut,
     credential,
-    isLoading,
+    isLoading: pending > 0,
     error,
     isAvailable,
     isConfigured,

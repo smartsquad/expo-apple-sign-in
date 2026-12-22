@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "types": ["node", "jest"],
+    "noEmit": true
+  },
+  "include": ["../src", "../e2e.config.ts", "*.e2e.ts"],
+  "exclude": []
+}

@@ -14,7 +14,7 @@ Pod::Spec.new do |s|
     :ios => '16.4',
     :tvos => '16.4'
   }
-  s.source         = { git: 'https://github.com/smartsquad/expo-apple-sign-in.git', tag: s.version }
+  s.source         = { git: 'https://github.com/smartsquad/expo-apple-sign-in.git', tag: "v#{s.version}" }
   s.static_framework = true
   s.frameworks = 'AuthenticationServices'
 
