@@ -6,9 +6,19 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      refresh_dependencies:
+        description: Test compatible dependency updates and save a lockfile patch for review
+        type: boolean
+        default: false
+  workflow_call:
 
 permissions:
   contents: read
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_NO_DOTENV: '1'
 
 concurrency:
   group: validate-${{ github.ref }}
@@ -17,21 +27,135 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Install
+        run: |
+          npm ci --ignore-scripts
+          npm ci --ignore-scripts --prefix example
+      - name: Check SDK 58 dependencies
+        run: npm run ${{ inputs.refresh_dependencies && 'deps:update' || 'deps:check' }}
+      - name: Lint
+        run: npm run lint -- --max-warnings 0
+      - name: Test
+        run: npm test -- --runInBand --coverage --coverageReporters=text-summary
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: |
+          npm run build
+          npx --no-install tsc --noEmit -p example
+      - name: Install the archive and run local provider sessions
+        run: npm run test:providers -- "$RUNNER_TEMP"
+      - name: Save the tested archive for publishing
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/expo-apple-sign-in-*.tgz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check performance against v1.2.0
+        run: npm run test:performance
+      - name: Prove invariants
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y z3
+          npm run test:invariants
+      - name: Build docs
+        run: npm run docs:build
+      - name: Prepare dependency patch
+        if: inputs.refresh_dependencies
+        run: git diff -- package-lock.json example/package-lock.json > "$RUNNER_TEMP/dependencies.patch"
+      - name: Save dependency patch for review
+        if: inputs.refresh_dependencies
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-updates
+          path: ${{ runner.temp }}/dependencies.patch
+          retention-days: 7
+
+  mutations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
-      - name: Install
-        run: npm ci
-      - name: Lint
-        run: npm run lint -- --max-warnings 0
-      - name: Test
-        run: npm test
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Build
-        run: npm run build
-      - name: Build docs
-        run: npm run docs:build
+      - run: npm ci --ignore-scripts
+      - run: npm run test:mutations
+        env:
+          NODE_ENV: test
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutation-report
+          path: reports/mutation/mutation.json
+          retention-days: 7
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-latest
+          - platform: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            example/package-lock.json
+      - uses: actions/setup-java@v6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare Expo example
+        run: |
+          npm ci
+          npm ci --ignore-scripts --prefix example
+          cd example
+          npx expo prebuild --no-install --platform ${{ matrix.platform }}
+      - name: Test Android and inspect release archives
+        if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+          npm run test:android -- --no-daemon --max-workers=2
+      - name: Test Swift callbacks
+        if: matrix.platform == 'ios'
+        run: npm run test:ios
+      - name: Build the unsigned example and check Expo registration
+        if: matrix.platform == 'ios'
+        working-directory: example/ios
+        run: |
+          pod install
+          version=$(node -p "require('../../package.json').version")
+          grep -Fq "ExpoAppleSignIn ($version)" Podfile.lock
+          xcodebuild -quiet -workspace AppleSignInExample.xcworkspace \
+            -scheme AppleSignInExample -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO SKIP_BUNDLING=1 build
+          grep -Fq 'ExpoAppleSignInModule.self' 'Pods/Target Support Files/Pods-AppleSignInExample/ExpoModulesProvider.swift'
+          test -s "$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/ExpoAppleSignIn/libExpoAppleSignIn.a"

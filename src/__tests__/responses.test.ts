@@ -1,35 +1,17 @@
+import { toAppleCredential } from '../credential'
 import { isCancelledResponse, isErrorResponse, isSuccessResponse } from '../responses'
-import type { TAppleAuthResponse, TAppleCredential } from '../types'
+import type { TAppleAuthResponse } from '../types'
 
-const credential = {
-  identityToken: 't',
-  authorizationCode: 'c',
-  nonce: 'n',
-  state: null,
-  user: {
-    id: '1',
-    email: null,
-    givenName: null,
-    familyName: null,
-    middleName: null,
-    namePrefix: null,
-    nameSuffix: null,
-    nickname: null,
-  },
-  realUserStatus: 'unknown',
-} satisfies TAppleCredential
-
-describe('response helpers', () => {
-  it('narrows success', () => {
-    const response: TAppleAuthResponse = { type: 'success', data: credential }
-    expect(isSuccessResponse(response)).toBe(true)
-    if (isSuccessResponse(response)) {
-      expect(response.data.identityToken).toBe('t')
+it('selects exactly one guard for each possible result', () => {
+  const responses: TAppleAuthResponse[] = [
+    { type: 'success', data: toAppleCredential({ identityToken: 't' }, 'n') },
+    { type: 'cancelled' },
+    { type: 'error', code: 'ERR_REQUEST_FAILED', message: 'x' },
+  ]
+  const guards = [isSuccessResponse, isCancelledResponse, isErrorResponse]
+  for (const [i, response] of responses.entries()) {
+    for (const [j, guard] of guards.entries()) {
+      expect(guard(response)).toBe(i === j)
     }
-  })
-
-  it('narrows cancelled and error', () => {
-    expect(isCancelledResponse({ type: 'cancelled' })).toBe(true)
-    expect(isErrorResponse({ type: 'error', code: 'ERR_REQUEST_FAILED', message: 'x' })).toBe(true)
-  })
+  }
 })

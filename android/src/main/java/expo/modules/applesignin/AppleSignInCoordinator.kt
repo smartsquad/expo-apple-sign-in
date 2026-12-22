@@ -3,21 +3,23 @@ package expo.modules.applesignin
 import android.app.Application
 import android.content.Intent
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 
-/**
- * Connects the module's suspending [signIn] call to [AppleSignInActivity]. At most one request is in
- * flight, and the activity settles it through [complete], [fail], or [cancel].
- */
 object AppleSignInCoordinator {
+  const val EXTRA_REQUEST_ID = "expo.modules.applesignin.REQUEST_ID"
   const val EXTRA_CLIENT_ID = "expo.modules.applesignin.CLIENT_ID"
   const val EXTRA_REDIRECT_URI = "expo.modules.applesignin.REDIRECT_URI"
   const val EXTRA_NONCE = "expo.modules.applesignin.NONCE"
   const val EXTRA_STATE = "expo.modules.applesignin.STATE"
   const val EXTRA_SCOPES = "expo.modules.applesignin.SCOPES"
 
-  @Volatile
-  var pending: CompletableDeferred<AppleCredentialRecord>? = null
+  private class Request {
+    val id = UUID.randomUUID().toString()
+    val result = CompletableDeferred<AppleCredentialRecord>()
+  }
+
+  private val pending = AtomicReference<Request?>()
 
   /**
    * Starts [AppleSignInActivity] and suspends until it reports a result.
@@ -41,43 +43,46 @@ object AppleSignInCoordinator {
     val application = currentApplication()
       ?: throw AppleAuthNativeError("ERR_REQUEST_FAILED", "No Android application context is available.")
 
-    if (pending?.isActive == true) {
+    return awaitResult { id ->
+      application.startActivity(Intent(application, AppleSignInActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(EXTRA_REQUEST_ID, id)
+        putExtra(EXTRA_CLIENT_ID, clientId)
+        putExtra(EXTRA_REDIRECT_URI, redirectUri)
+        putExtra(EXTRA_NONCE, options.nonce)
+        putExtra(EXTRA_STATE, options.state ?: id)
+        putExtra(EXTRA_SCOPES, appleScopes(options.scopes))
+      })
+    }
+  }
+
+  internal fun appleScopes(scopes: List<String>): String =
+    scopes.map { if (it == "fullName") "name" else it }.distinct().joinToString(" ")
+
+  internal suspend fun awaitResult(launch: (String) -> Unit): AppleCredentialRecord {
+    val request = Request()
+    if (!pending.compareAndSet(null, request)) {
       throw AppleAuthNativeError("ERR_REQUEST_FAILED", "A Sign in with Apple request is already in progress.")
     }
-    val deferred = CompletableDeferred<AppleCredentialRecord>()
-    pending = deferred
-
-    val scopes = options.scopes.joinToString(" ") { scope ->
-      if (scope == "fullName") "name" else scope
-    }.ifBlank { "name email" }
-
-    val intent = Intent(application, AppleSignInActivity::class.java).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      putExtra(EXTRA_CLIENT_ID, clientId)
-      putExtra(EXTRA_REDIRECT_URI, redirectUri)
-      putExtra(EXTRA_NONCE, options.nonce)
-      putExtra(EXTRA_STATE, options.state ?: UUID.randomUUID().toString())
-      putExtra(EXTRA_SCOPES, scopes)
+    try {
+      try {
+        launch(request.id)
+      } catch (error: RuntimeException) {
+        throw AppleAuthNativeError("ERR_REQUEST_FAILED", "Could not open the Apple sign-in activity.", error)
+      }
+      return request.result.await()
+    } finally {
+      // The waiter can be cancelled before the activity reports its result.
+      pending.compareAndSet(request, null)
     }
-    application.startActivity(intent)
-    return deferred.await()
   }
 
-  /** Resolves the pending request with [record] and clears it. Does nothing when no request is pending. */
-  fun complete(record: AppleCredentialRecord) {
-    pending?.complete(record)
-    pending = null
-  }
-
-  /** Rejects the pending request with [error] and clears it. Does nothing when no request is pending. */
-  fun fail(error: Throwable) {
-    pending?.completeExceptionally(error)
-    pending = null
-  }
-
-  /** Rejects the pending request with `ERR_REQUEST_CANCELED`. Does nothing when no request is pending. */
-  fun cancel() {
-    fail(AppleAuthNativeError("ERR_REQUEST_CANCELED", "The user canceled Apple sign-in."))
+  internal fun finish(id: String?, result: Result<AppleCredentialRecord>) {
+    // A late callback from an old activity must never settle a new sign-in.
+    val request = pending.get() ?: return
+    if (request.id == id && pending.compareAndSet(request, null)) {
+      result.fold(request.result::complete, request.result::completeExceptionally)
+    }
   }
 
   /** Modules 2.0 `ExpoContext` exposes no Android `Context`, so the `Application` comes from `ActivityThread`. */

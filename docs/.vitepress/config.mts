@@ -29,80 +29,56 @@ function pageCanonicalUrl(relativePath: string): string {
   return `${ESiteOrigin}/${path}`
 }
 
+function section(text: string, pages: Record<string, string>) {
+  const items = Object.entries(pages).map(([link, title]) => ({ text: title, link }))
+
+  return { text, items, collapsed: false }
+}
+
 const ESidebar = [
-  {
-    text: 'Getting started',
-    items: [
-      { text: 'Introduction', link: '/intro' },
-      { text: 'Requirements', link: '/getting-started/requirements' },
-      { text: 'Installation', link: '/getting-started/installation' },
-      { text: 'Compatibility', link: '/getting-started/compatibility' },
-      { text: 'Quick start', link: '/getting-started/quick-start' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Platform setup',
-    items: [
-      { text: 'Apple Developer', link: '/setup/apple-developer' },
-      { text: 'iOS', link: '/setup/ios' },
-      { text: 'Android', link: '/setup/android' },
-      { text: 'Web', link: '/setup/web' },
-      { text: 'Expo config', link: '/setup/expo' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Guides',
-    items: [
-      { text: 'Usage', link: '/guides/usage' },
-      { text: 'Apple button', link: '/guides/button' },
-      { text: 'useAppleAuth hook', link: '/guides/hook' },
-      { text: 'Errors', link: '/guides/errors' },
-      { text: 'Backend verification', link: '/guides/backend' },
-      { text: 'Test locally', link: '/guides/local-testing' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Auth providers',
-    items: [
-      { text: 'Supabase', link: '/providers/supabase' },
-      { text: 'Clerk', link: '/providers/clerk' },
-      { text: 'Firebase', link: '/providers/firebase' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Migration',
-    items: [
-      { text: 'From expo-apple-authentication', link: '/migration/expo-apple-authentication' },
-      { text: 'From Invertase', link: '/migration/invertase' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'More',
-    items: [
-      { text: 'Comparison', link: '/comparison' },
-      { text: 'Demo', link: '/examples' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Reference',
-    items: [
-      { text: 'API', link: '/reference/api' },
-      { text: 'Native modules', link: '/reference/modules' },
-      { text: 'Troubleshooting', link: '/reference/troubleshooting' },
-    ],
-    collapsed: false,
-  },
-  {
-    text: 'Agents',
-    items: [{ text: 'Agent skill', link: '/agents/skill' }],
-    collapsed: false,
-  },
+  section('Getting started', {
+    '/intro': 'Introduction',
+    '/getting-started/requirements': 'Requirements',
+    '/getting-started/installation': 'Installation',
+    '/getting-started/compatibility': 'Compatibility',
+    '/getting-started/quick-start': 'Quick start',
+  }),
+  section('Platform setup', {
+    '/setup/apple-developer': 'Apple Developer',
+    '/setup/ios': 'iOS',
+    '/setup/android': 'Android',
+    '/setup/web': 'Web',
+    '/setup/expo': 'Expo config',
+  }),
+  section('Guides', {
+    '/guides/usage': 'Usage',
+    '/guides/button': 'Apple button',
+    '/guides/hook': 'useAppleAuth hook',
+    '/guides/errors': 'Errors',
+    '/guides/backend': 'Backend verification',
+    '/guides/local-testing': 'Test locally',
+  }),
+  section('Auth providers', {
+    '/providers/supabase': 'Supabase',
+    '/providers/clerk': 'Clerk',
+    '/providers/firebase': 'Firebase',
+  }),
+  section('Migration', {
+    '/migration/expo-apple-authentication': 'From expo-apple-authentication',
+    '/migration/invertase': 'From Invertase',
+  }),
+  section('More', {
+    '/comparison': 'Comparison',
+    '/examples': 'Demo',
+  }),
+  section('Reference', {
+    '/reference/api': 'API',
+    '/reference/modules': 'Native modules',
+    '/reference/troubleshooting': 'Troubleshooting',
+  }),
+  section('Agents', {
+    '/agents/skill': 'Agent skill',
+  }),
 ]
 
 export default defineConfig({

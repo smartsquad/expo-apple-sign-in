@@ -96,7 +96,7 @@ A dismissed sheet or popup calls `onCancel` instead of `onError`, so cancellatio
 | `user.middleName`, `user.namePrefix`, `user.nameSuffix`, `user.nickname` | `string` or `null` | The other parts of the name. Only iOS fills them, and Android and web return `null`. |
 | `realUserStatus` | `'unknown'`, `'likelyReal'` or `'unsupported'` | Apple's estimate of whether the user is a real person. Android and web always report `'unknown'`. |
 
-Apple includes the name and email only the first time a user authorizes your app, so save them on that first sign-in. When Apple leaves out the user id or email, the library reads them from the identity token's claims.
+Save the name when Apple first supplies it. Later visits can still give you an email address through the identity token, but the token never carries the name. If the platform omits the user ID or email, the library reads the corresponding token claim when available.
 
 ## Next steps
 

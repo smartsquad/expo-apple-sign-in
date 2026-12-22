@@ -32,7 +32,9 @@ Apple only redirects to Return URLs registered on the Services ID, so the exact 
 5. When the WebView sees a `POST` request whose scheme, host, port, and path equal those of your `redirectUri`, the activity stops loading the page. A trailing slash on the path does not matter, and neither do the query and the fragment. A JavaScript bridge then collects every named field of the forms on Apple's page and passes them to Kotlin as one JSON object.
 6. The library checks that the returned `state` matches the one it sent, closes the activity and resolves with the credential.
 
-The credential has the same shape as on iOS. The library fills `user.id` from the identity token's `sub` claim and takes the email and the first and last name from Apple's `user` field when it is present. Apple's web flow sends no middle name, prefix, suffix, or nickname, so `middleName`, `namePrefix`, `nameSuffix`, and `nickname` are always `null`. `realUserStatus` is always `'unknown'`.
+The credential has the same shape as on iOS. The library reads `user.id` from the token’s `sub` claim. On first approval, the form can include an email address and a first and last name. If the form has no email, the library looks for one in the identity token. A returning user can have an email address even when both name fields are `null`.
+
+Android always returns `null` for `middleName`, `namePrefix`, `nameSuffix` and `nickname`. The value of `realUserStatus` is always `'unknown'`.
 
 ## What the redirect URL has to serve
 
@@ -53,6 +55,7 @@ The user can leave the sign-in screen with the close button or the system back a
 | The returned state did not match (`OAuth state does not match.`) | `ERR_INVALID_RESPONSE` |
 | The form data could not be read (`Apple returned an unreadable form response.`) | `ERR_INVALID_RESPONSE` |
 | A sign-in was already running (`A Sign in with Apple request is already in progress.`) | `ERR_REQUEST_FAILED` |
+| Android could not open the sign-in activity | `ERR_REQUEST_FAILED` |
 | No application context was available (`No Android application context is available.`) | `ERR_REQUEST_FAILED` |
 | `clientId` or `redirectUri` was missing | `ERR_NOT_CONFIGURED` |
 

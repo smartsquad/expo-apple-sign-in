@@ -10,7 +10,7 @@
 
 On iOS, Apple provides a native sign-in sheet. Android and web have only Apple's web flow. An app that supports all three platforms therefore talks to Apple in two different ways, and the results have to be turned into the same thing before an auth provider or a server can use them. The library does that work and gives you one API, one credential shape and one nonce rule.
 
-The API is the same everywhere: `AppleAuth.signIn()`, the `useAppleAuth` hook and the `AppleButton` component accept the same options on iOS, Android and web, and they resolve with an `AppleCredential` object of the same shape. Code that sends the credential to Supabase, Clerk, Firebase or your own backend does not need a branch per platform.
+Call `AppleAuth.signIn()` if you already have a sign-in screen. Use `useAppleAuth` for React state or `AppleButton` to render the button and receive the credential in `onSuccess`. All three give you the same `AppleCredential` shape on iOS, Android and web, so the code that talks to your backend can be shared.
 
 The nonce follows one rule. You pass a raw nonce to `signIn`, or let the library generate one, and the library sends its SHA-256 hash to Apple. Apple writes that hash into the identity token's `nonce` claim, and the library returns the raw value on `credential.nonce`. Supabase and Firebase hash the raw nonce themselves and compare the result with the claim, so you pass `credential.nonce` to them unchanged and never hash it again.
 
@@ -22,7 +22,7 @@ The adapters cover the last step. `signInWithSupabase`, `signInWithClerk` and `s
 | --- | --- | --- |
 | iOS | A Swift module calls Apple's AuthenticationServices framework, and the system shows Apple's native sign-in sheet. | An App ID with Sign in with Apple enabled. The config plugin adds the entitlement and lets the sheet follow the device language. |
 | Android | A Kotlin activity opens Apple's authorize page in a WebView with `response_mode=form_post` and reads the identity token from the form Apple posts back. | A Services ID, passed as `clientId`, and an HTTPS `redirectUri` registered on it. |
-| Web | By default the library loads Apple's JavaScript SDK (Apple JS) from `appleid.apple.com` and signs in with a popup window. With `webMode: 'redirect'` or `'auto'` the tab goes to Apple and a server route answers Apple's POST. | The same Services ID and a `redirectUri` on the same origin as the page. Redirect mode also needs a server route that accepts POST at `redirectUri`. |
+| Web | By default the library loads Apple's JavaScript SDK (Apple JS) from `appleid.cdn-apple.com` and signs in with a popup window. With `webMode: 'redirect'` or `'auto'` the tab goes to Apple and a server route answers Apple's POST. | The same Services ID and a `redirectUri` on the same origin as the page. Redirect mode also needs a server route that accepts POST at `redirectUri`. |
 
 Because Android and web go through Apple's web flow, both need the Services ID and redirect URI from [Apple Developer](/setup/apple-developer) and a call to `AppleAuth.configure`. iOS uses the App ID and ignores those values. The [iOS](/setup/ios), [Android](/setup/android) and [Web](/setup/web) setup pages describe each flow in detail.
 
@@ -30,13 +30,14 @@ Because Android and web go through Apple's web flow, both need the Services ID a
 
 | Export | Purpose |
 | --- | --- |
-| `AppleAuth` | Configures the library and runs sign-in: `configure`, `getConfig`, `isConfigured`, `isAvailable`, `signIn`, `request`, `getCurrentCredential`, `getCredentialState`, `addRevokeListener` and `signOut`. |
+| `AppleAuth` | Use `configure`, `getConfig`, `isConfigured`, `isAvailable`, `hasWebRedirectResult`, `signIn`, `request`, `getCurrentCredential`, `getCredentialState`, `addRevokeListener` and `signOut`. |
 | `AppleButton`, `AppleLogo`, `APPLE_BUTTON_HEIGHT` | The Apple-style button with the official labels, the Apple mark it draws, and its default height of 48. |
 | `useAppleAuth` | A React hook that returns `signIn(options)` and `signOut()`, exposes `credential`, `isLoading`, `error`, `isAvailable` and `isConfigured`, and clears `credential` when Apple revokes it on iOS. |
 | `AppleAuthError`, `EAppleAuthErrorCode`, `isAppleAuthError`, `isCancelledError`, `normalizeAppleError` | Typed errors with stable codes such as `ERR_REQUEST_CANCELED` and `ERR_NOT_CONFIGURED`. |
 | `isSuccessResponse`, `isErrorResponse`, `isCancelledResponse` | Guards for the result of `AppleAuth.request()`, which returns a result object instead of throwing. |
 | `signInWithSupabase`, `signInWithClerk`, `signInWithFirebase`, `toFirebaseAppleCredential` | Provider adapters. They are also published at `expo-apple-sign-in/supabase`, `expo-apple-sign-in/clerk` and `expo-apple-sign-in/firebase`. |
 | `generateNonce`, `sha256Hex` | The nonce helpers the library uses internally. |
+| `handleAppleWebRedirect`, `webRedirectBridgeDocument`, `EWebRedirectStorage` | Import these from [`expo-apple-sign-in/server`](/reference/api#server) to answer Apple’s POST on web. |
 
 The package also exports its TypeScript types, such as `AppleCredential`, `AppleAuthConfig` and `AppleSignInOptions`. The [API reference](/reference/api) lists every export with its signature.
 

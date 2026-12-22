@@ -2,12 +2,13 @@
  * Serves the exported web build in example/dist and answers Apple's form_post request, so both
  * web sign-in modes can run behind an HTTPS tunnel.
  */
+import { handleAppleWebRedirect } from 'expo-apple-sign-in/server'
+import { Buffer } from 'node:buffer'
 import { existsSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { handleAppleWebRedirect } from 'expo-apple-sign-in/server'
 
 const root = resolve(fileURLToPath(new URL('../dist/', import.meta.url)))
 const host = '127.0.0.1'

@@ -1,0 +1,195 @@
+(set-logic ALL)
+
+; One field represents any configuration key. Empty strings and empty arrays are values.
+(declare-sort Value 0)
+(declare-const absent Value)
+(declare-const x Value)
+(declare-const y Value)
+(declare-const z Value)
+(define-fun patch ((previous Value) (next Value)) Value
+  (ite (= next absent) previous next))
+(echo "configuration: identity, last defined value, associativity, idempotence")
+(push)
+(assert (not (and
+  (= (patch x absent) x)
+  (=> (distinct y absent) (= (patch (patch x y) absent) y))
+  (= (patch (patch x y) z) (patch x (patch y z)))
+  (= (patch (patch x y) y) (patch x y)))))
+(check-sat)
+(pop)
+
+; A single callback in a tab. A ready result can still be in storage or already in memory.
+(declare-datatypes () ((Action peek inspect claim consume signOut)))
+(declare-const action Action)
+(declare-const ready Bool)
+(declare-const claimed Bool)
+(declare-const claims Int)
+(declare-const deliveries Int)
+(define-fun safe ((live Bool) (taken Bool) (c Int) (d Int)) Bool
+  (and (= c (ite taken 1 0)) (<= 0 d 1) (=> live (= d 0))))
+(define-fun claimNow () Bool (and (= action claim) ready (not claimed)))
+(define-fun deliverNow () Bool (and (= action consume) ready))
+(define-fun liveNext () Bool (and ready (not (or deliverNow (= action signOut)))))
+(echo "redirect: initial state and inductive step for any finite action sequence")
+(push)
+(assert (not (and
+  (safe ready false 0 0)
+  (=> (safe ready claimed claims deliveries)
+      (safe liveNext (or claimed claimNow)
+            (+ claims (ite claimNow 1 0)) (+ deliveries (ite deliverNow 1 0))))
+  (=> claimNow liveNext)
+  (=> (and ready claimed (= action consume)) deliverNow))))
+(check-sat)
+(pop)
+
+; Abstract each native launch by an identity. Zero denotes a free slot.
+(declare-const owner Int)
+(declare-const incoming Int)
+(declare-const starts Int)
+(declare-const finishes Int)
+(declare-const launch Bool)
+(define-fun owns ((token Int) (s Int) (f Int)) Bool
+  (and (<= 0 token) (<= 0 f) (= (- s f) (ite (= token 0) 0 1))))
+(define-fun acquire () Bool (and launch (= owner 0)))
+(define-fun release () Bool (and (not launch) (= owner incoming)))
+(define-fun ownerNext () Int (ite acquire incoming (ite release 0 owner)))
+(echo "native: at most one active owner, no removal by a different callback")
+(push)
+(assert (> incoming 0))
+(assert (not (and
+  (owns 0 0 0)
+  (=> (owns owner starts finishes)
+      (owns ownerNext (+ starts (ite acquire 1 0)) (+ finishes (ite release 1 0))))
+  (=> (and (not launch) (distinct incoming owner)) (= ownerNext owner))
+  (=> (and launch (> owner 0)) (and (not acquire) (= ownerNext owner))))))
+(check-sat)
+(pop)
+
+; Each hook invocation enters once and reaches its finally block at most once.
+(declare-const pending Int)
+(define-fun balanced ((count Int) (s Int) (f Int)) Bool
+  (and (<= 0 f s) (= count (- s f)) (= (> count 0) (> s f))))
+(echo "hook: loading is equivalent to having an unsettled call")
+(push)
+(assert (not (and
+  (balanced 0 0 0)
+  (=> (balanced pending starts finishes)
+      (balanced (+ pending 1) (+ starts 1) finishes))
+  (=> (and (balanced pending starts finishes) (< finishes starts))
+      (balanced (- pending 1) starts (+ finishes 1))))))
+(check-sat)
+(pop)
+
+; The requested byte length is a nonnegative integer. Each native draw contributes 30 hex digits.
+(declare-const bytes Int)
+(define-fun chars () Int (* 2 bytes))
+(define-fun draws () Int (div (+ chars 29) 30))
+(declare-const index Int)
+(echo "nonce: sufficient and minimal UUID draws, disjoint default slices")
+(push)
+(assert (>= bytes 0))
+(assert (not (and
+  (<= chars (* 30 draws))
+  (< (* 30 (- draws 1)) chars)
+  (=> (and (<= 0 index) (< index 96))
+      (xor (< index 64) (and (<= 64 index) (< index 96)))))))
+(check-sat)
+(pop)
+
+; The final subarray stops at the end of the requested buffer.
+(define-fun limit () Int 65536)
+(define-fun blockStart ((j Int)) Int (* j limit))
+(define-fun blockEnd ((j Int)) Int (ite (< bytes (blockStart (+ j 1))) bytes (blockStart (+ j 1))))
+(define-fun covers ((j Int) (i Int)) Bool (and (<= 0 j) (<= (blockStart j) i) (< i (blockEnd j))))
+(declare-const otherBlock Int)
+(define-fun block () Int (div index limit))
+(echo "Web Crypto: every byte belongs to exactly one bounded read")
+(push)
+(assert (<= 0 index))
+(assert (< index bytes))
+(assert (not (and
+  (covers block index)
+  (<= 1 (- (blockEnd block) (blockStart block)) limit)
+  (=> (covers otherBlock index) (= otherBlock block)))))
+(check-sat)
+(pop)
+
+; The disabled prop can lag behind a press. The synchronous ref guards each built-in attempt.
+(declare-datatypes () ((ButtonAction press complete render)))
+(declare-const event ButtonAction)
+(declare-const inFlight Bool)
+(declare-const disabled Bool)
+(define-fun guarded ((busy Bool) (s Int) (f Int)) Bool
+  (and (<= 0 f s) (= (- s f) (ite busy 1 0))))
+(define-fun beginPress () Bool (and (= event press) (not disabled) (not inFlight)))
+(define-fun endPress () Bool (and (= event complete) inFlight))
+(define-fun busyNext () Bool (or beginPress (and inFlight (not endPress))))
+(echo "button: at most one built-in attempt per mounted instance, even before a render")
+(push)
+(assert (not (and
+  (guarded false 0 0)
+  (=> (guarded inFlight starts finishes)
+      (guarded busyNext (+ starts (ite beginPress 1 0)) (+ finishes (ite endPress 1 0))))
+  (=> (and (= event press) inFlight) (and busyNext (not beginPress)))
+  (=> (= event render) (= busyNext inFlight))
+  (=> endPress (not busyNext)))))
+(check-sat)
+(pop)
+
+; A prefix has length k and first positions n and e. Position zero means absent.
+(declare-datatypes () ((Scope email name fullName) (Order emptyOrder onlyN onlyE ne en)))
+(define-fun orderOf ((n Int) (e Int)) Order
+  (ite (= n 0) (ite (= e 0) emptyOrder onlyE)
+    (ite (= e 0) onlyN (ite (< n e) ne en))))
+(define-fun includeScope ((order Order) (v Scope)) Order
+  (ite (= v email)
+    (ite (= order emptyOrder) onlyE (ite (= order onlyN) ne order))
+    (ite (= order emptyOrder) onlyN (ite (= order onlyE) en order))))
+(declare-const scope Scope)
+(declare-const n Int)
+(declare-const e Int)
+(declare-const k Int)
+(define-fun prefix ((i Int) (j Int) (len Int)) Bool
+  (and (<= 0 i len) (<= 0 j len) (or (= i 0) (distinct i j))))
+(define-fun nextN () Int (ite (and (= n 0) (distinct scope email)) (+ k 1) n))
+(define-fun nextE () Int (ite (and (= e 0) (= scope email)) (+ k 1) e))
+(echo "scopes: retain the first occurrence of each canonical scope, in order")
+(push)
+(assert (not (and
+  (prefix 0 0 0)
+  (= (orderOf 0 0) emptyOrder)
+  (=> (prefix n e k)
+    (and (prefix nextN nextE (+ k 1))
+         (= (includeScope (orderOf n e) scope) (orderOf nextN nextE)))))))
+(check-sat)
+(pop)
+
+; Zero denotes no session. Unused resources can still hold a session from an earlier call.
+(declare-const signedUp Bool)
+(declare-const transfer Bool)
+(declare-const signedIn Bool)
+(declare-const restricted Bool)
+(declare-const activationEnabled Bool)
+(declare-const signupSession Int)
+(declare-const signinSession Int)
+(define-fun returnedSession () Int
+  (ite signedUp
+    (ite transfer (ite signedIn signinSession 0) signupSession)
+    (ite (and signedIn (not restricted)) signinSession 0)))
+(define-fun activated () Int (ite activationEnabled returnedSession 0))
+(define-fun newAccount () Bool (and signedUp (not transfer)))
+(define-fun existingAccount () Bool
+  (and signedIn (or (and signedUp transfer) (and (not signedUp) (not restricted)))))
+(echo "Clerk: only the completed branch can activate its session")
+(push)
+(assert (and (>= signupSession 0) (>= signinSession 0)))
+(assert (not (and
+  (not (and newAccount existingAccount))
+  (= (> activated 0)
+     (and activationEnabled (or (and newAccount (> signupSession 0))
+                                (and existingAccount (> signinSession 0)))))
+  (=> (and (> activated 0) newAccount) (= activated signupSession))
+  (=> (and (> activated 0) existingAccount) (= activated signinSession))
+  (=> (and (not signedUp) restricted) (= activated 0)))))
+(check-sat)
+(pop)

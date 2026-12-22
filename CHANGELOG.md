@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-22
+
+### Added
+
+- Added release checks for the installed npm package, native modules, sign-in invariants, mutation coverage and bundle size.
+
+### Changed
+
+- Cleared the example’s local credential when Apple revoked access on iOS.
+- Compiled JSX in the default JavaScript entry point so bundlers can read it without a custom loader.
+- Updated the SDK 58 and Android dependencies, switched popup sign-in to Apple’s CDN, and tested the provider guides and browser callbacks.
+- Kept the original cause of unreadable popup failures and made the error guards tolerate inaccessible bridge objects.
+- Handled large nonce requests and recognized Apple’s numeric status for unsupported devices.
+- Reduced sign-in overhead, isolated configuration changes, and fixed overlapping requests and web redirect replay.
+
 ## [1.2.0] - 2026-10-16
 
 ### Added
@@ -127,7 +142,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The config plugin loads `@expo/config-plugins` from the Expo process that requires it, so `file:` and sibling installs work.
 - The npm package ships `src` without tests, because the `react-native` and `browser` export conditions point at it.
 
-[Unreleased]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.0.1...v1.0.2

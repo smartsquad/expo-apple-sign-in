@@ -1,0 +1,42 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "jest",
+  "coverageAnalysis": "perTest",
+  "concurrency": 3,
+  "mutate": [
+    "src/adapters/*.ts",
+    "src/apple-auth.ts",
+    "src/apple-button.tsx",
+    "src/apple-logo.tsx",
+    "src/button-appearance.ts",
+    "src/credential.ts",
+    "src/errors.ts",
+    "src/native-module.ts",
+    "src/responses.ts",
+    "src/server.ts",
+    "src/use-apple-auth.ts",
+    "src/web/*.ts"
+  ],
+  "ignorePatterns": [
+    "/agent-tools",
+    "/.e2e",
+    "/.vitepress",
+    "/android",
+    "/build",
+    "/coverage",
+    "/docs/.vitepress/*",
+    "!/docs/.vitepress/theme",
+    "/docs/public",
+    "/example/*",
+    "!/example/App.tsx",
+    "/ios",
+    "/plugin"
+  ],
+  "jest": {
+    "config": {
+      "testPathIgnorePatterns": ["/mocks/", "/distribution.test.ts", "/documentation.test.ts"]
+    }
+  },
+  "reporters": ["clear-text", "json"],
+  "thresholds": { "high": 97, "low": 95, "break": 95 }
+}

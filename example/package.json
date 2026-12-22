@@ -12,19 +12,26 @@
     "web:serve": "npm run web:export && node scripts/serve-web.mjs"
   },
   "dependencies": {
-    "@expo/metro-runtime": "~58.0.14",
-    "expo": "^58.0.12",
+    "@expo/metro-runtime": "~58.0.19",
+    "expo": "~58.1.4",
     "expo-apple-sign-in": "file:..",
-    "expo-modules-core": "~58.0.20",
-    "expo-status-bar": "~58.0.3",
+    "expo-modules-core": "~58.2.3",
+    "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "react-native": "0.88.0",
+    "react-native": "0.88.2",
     "react-native-web": "~0.21.4"
   },
   "devDependencies": {
-    "@babel/core": "^7.26.0",
-    "@types/react": "~19.3.0",
+    "@babel/core": "^7.29.21",
+    "@types/react": "~19.3.4",
     "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "@docsearch/react": {
+      "react": "$react",
+      "react-dom": "$react-dom",
+      "@types/react": "$@types/react"
+    }
   }
 }

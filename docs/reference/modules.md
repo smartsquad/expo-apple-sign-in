@@ -1,6 +1,6 @@
 # Native modules
 
-`expo-apple-sign-in` ships one native module named `ExpoAppleSignIn` for iOS and one for Android, both written against Expo Modules 2.0. The module is small. It exposes three functions to JavaScript, plus a `credentialRevoked` event on iOS, and leaves every decision about nonces, defaults, and error normalization to the JavaScript layer, so the nonce handling, defaults, and error codes described in [Usage](/guides/usage) are the same on every platform. This page describes what each module exposes, what it returns, and how its errors become the [codes](/guides/errors#codes) that your code receives. Web has no native module: it loads Apple's JavaScript SDK in a popup instead.
+`expo-apple-sign-in` ships one native module named `ExpoAppleSignIn` for iOS and one for Android, both written against Expo Modules 2.0. The module is small. It exposes three functions to JavaScript, plus a `credentialRevoked` event on iOS, and leaves every decision about nonces, defaults, and error normalization to the JavaScript layer, so the nonce handling, defaults, and error codes described in [Usage](/guides/usage) are the same on every platform. This page describes what each module exposes, what it returns, and how its errors become the [codes](/guides/errors#codes) that your code receives. Web uses Apple's JavaScript SDK for popups and its authorization endpoint for full-page redirects.
 
 ## How JavaScript finds the module
 
@@ -85,7 +85,7 @@ The Android module has no system API for Sign in with Apple, so it follows Apple
 | `redirect_uri` | `redirectUri` |
 | `response_type` | `code id_token` |
 | `response_mode` | `form_post` |
-| `scope` | The scopes joined by spaces, with `fullName` written as `name`. Falls back to `name email` when empty. |
+| `scope` | Android sends each scope once in the order you requested it. It treats `fullName` as `name` and uses `name email` for an empty list. |
 | `state` | The `state` value, or a random UUID when it is missing |
 | `nonce` | The hashed nonce, sent only when it is not blank |
 
@@ -93,7 +93,7 @@ With `form_post`, Apple sends the result as a POST request to the redirect URI. 
 
 The close button ends the flow as a cancel, and so does the system back action, which the activity handles through `OnBackPressedDispatcher`. If the activity is destroyed before a result arrives, the pending request is canceled as well. Only one request can be pending at a time. A second `signIn` call rejects with `ERR_REQUEST_FAILED` and a message that contains `A Sign in with Apple request is already in progress.`
 
-The library manifest declares `configChanges` for orientation, screen size, hardware keyboard availability, screen layout, and UI mode, so a rotation or a switch to dark mode keeps the activity, its WebView, and the page Apple is showing. The activity also uses `adjustResize`, so the page resizes when the keyboard opens. `android/build.gradle` sets the library version to `1.2.0`.
+The library manifest declares `configChanges` for orientation, screen size, hardware keyboard availability, screen layout, and UI mode, so a rotation or a switch to dark mode keeps the activity, its WebView, and the page Apple is showing. The activity also uses `adjustResize`, so the page resizes when the keyboard opens. `android/build.gradle` sets the library version to `1.2.1`.
 
 ## How errors reach JavaScript
 
@@ -106,7 +106,7 @@ Every native failure becomes a coded error, and the JavaScript layer runs it thr
 | iOS | `failed`, `notHandled`, `notInteractive`, `matchedExcludedCredential`, `credentialImport`, `credentialExport`, `preferSignInWithApple`, `deviceNotConfiguredForPasskeyCreation`, no available window, or a sign-in already running | `ERR_REQUEST_FAILED` |
 | iOS | `ASAuthorizationError.unknown`, a code added by a later SDK, or an error that is not an `ASAuthorizationError` | `ERR_REQUEST_UNKNOWN` |
 | Android | Missing `clientId` or `redirectUri` | `ERR_NOT_CONFIGURED` |
-| Android | No application context, or a sign-in already running | `ERR_REQUEST_FAILED` |
+| Android | The app has no application context, cannot start the sign-in activity, or already has a sign-in in progress | `ERR_REQUEST_FAILED` |
 | Android | Close button, back action, activity destroyed before a result, or a redirect form that lacks `state` or carries none of `id_token`, `code`, and `user` | `ERR_REQUEST_CANCELED` |
 | Android | Returned `state` differs from the one sent, or the form data cannot be parsed | `ERR_INVALID_RESPONSE` |
 

@@ -1,6 +1,8 @@
 # Web
 
-On web, `expo-apple-sign-in` has no native module. It signs in in one of two ways and turns Apple's response into the same credential that iOS and Android return. In popup mode (the default) it loads Apple's JavaScript SDK (Apple JS) into the page and opens Apple's sign-in page in a popup, with no server involved. In redirect mode the tab itself goes to Apple, a server route answers the POST that Apple sends back, and the app picks the result up when it loads again. `webMode: 'auto'` chooses redirect on phones and tablets and popup elsewhere. Both modes use the Services ID and Return URL from [Apple Developer](/setup/apple-developer), and both follow one rule of their own: the redirect URI must have the same origin as the page that starts sign-in.
+A desktop popup keeps your app on screen while the person signs in. A redirect takes the whole tab to Apple, so your server has to answer Apple’s POST and bring the person back. Choose `webMode: 'auto'` if you want a popup on desktop and a redirect on phones and tablets.
+
+Both modes use a [Services ID](/setup/apple-developer) and a Return URL on the same origin as the page that starts sign-in. Both give you the same credential as iOS and Android.
 
 ## Configure the Services ID
 
@@ -21,21 +23,20 @@ Without a `webMode`, this configuration uses the popup. [Choose a web mode](#cho
 
 ## Use a same-origin Return URL
 
-Both modes run this check first. Before the library loads Apple JS or leaves for Apple, it compares the origin of `redirectUri` (scheme, host and port) with `window.location.origin`. When they differ, sign-in rejects with `ERR_NOT_CONFIGURED` and a message that starts like this:
+When you start a new sign-in, the library checks the scheme, host and port before opening Apple. For example, an app at `https://app.example.com` can’t use a callback on `https://example.com`. The browser keeps their storage separate. Sign-in rejects with `ERR_NOT_CONFIGURED` and this message.
 
 ```text
-Web redirectUri origin (https://example.com) must match this page (https://app.example.com).
+Web redirectUri origin (https://example.com) must match this page (https://app.example.com). Register a Return URL on https://app.example.com for the Services ID and pass it to AppleAuth.configure.
 ```
-
-The check catches a common setup mistake: an Expo web app on a subdomain such as `app.example.com` that reuses a Return URL registered for the apex site `example.com`. After a successful login, Apple would send the user to the wrong host. Register a Return URL on the web app's own host and pass that URL on web.
 
 | Page origin | `redirectUri` | Result |
 | --- | --- | --- |
 | `https://app.example.com` | `https://app.example.com/auth/callback` | Accepted |
 | `https://app.example.com` | `https://example.com/auth/callback` | `ERR_NOT_CONFIGURED`, different host |
-| `https://app.example.com` | `http://app.example.com/auth/callback` | `ERR_NOT_CONFIGURED`, different scheme |
+| `https://app.example.com` | `https://app.example.com:8443/auth/callback` | `ERR_NOT_CONFIGURED`, different port |
+| `https://app.example.com` | `http://app.example.com/auth/callback` | `ERR_NOT_CONFIGURED`, HTTPS required |
 
-If `redirectUri` is not an absolute URL at all, sign-in rejects with `ERR_NOT_CONFIGURED` and the message `AppleAuth.configure({ redirectUri }) must be an absolute HTTPS URL. Received:` followed by the value.
+A relative path or an HTTP URL produces `ERR_NOT_CONFIGURED` with the message `AppleAuth.configure({ redirectUri }) requires an absolute HTTPS URL.` Apple also requires a domain name and a Return URL without a fragment. See [Apple’s web configuration guide](https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple).
 
 If Android uses a Return URL on a different host, register both Return URLs on the same Services ID and pass the right one on each platform. [Expo config](/setup/expo) shows how to do that with environment variables.
 
@@ -65,13 +66,13 @@ AppleAuth.configure({
 
 ## How popup sign-in works
 
-The first call to `AppleAuth.signIn()` on a page adds a `<script>` tag for Apple JS to the document head, or waits for the tag if the page already includes it:
+If `AppleID.auth` is already available, the library uses it. Otherwise it waits for an existing Apple JS script or adds one to the document head. A new script loads from [Apple’s CDN](https://developer.apple.com/documentation/signinwithapple/configuring-your-webpage-for-sign-in-with-apple).
 
 ```text
-https://appleid.apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js
+https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/en_US/appleid.auth.js
 ```
 
-If the script fails to load, the library removes the tag and forgets the failed attempt, so the next call adds a fresh tag and tries again.
+If your page already includes the script on `appleid.apple.com`, the library waits for that tag too. Concurrent calls share the pending load. If the script fails to load or never defines `AppleID.auth` when it loads, the library removes the tag so the next sign-in can try again.
 
 The library then calls `AppleID.auth.init` and `AppleID.auth.signIn` with your `clientId`, the redirect URI, the scopes (`fullName` is sent as `name`), the state, the SHA-256 hash of the nonce and `usePopup: true`. Apple's sign-in page opens in a popup window, and the promise from Apple JS resolves in the page that opened it.
 
@@ -79,32 +80,34 @@ Browsers block a popup that no user gesture opened, so call `AppleAuth.signIn()`
 
 The library passes `redirectUri` to Apple JS unchanged. It must match a Return URL registered on the Services ID exactly, character by character.
 
-Apple JS returns the identity token, the authorization code, the state and, on the first authorization only, the user's first name, last name, and email. It does not return the user identifier, so the library takes `user.id` from the token's `sub` claim. `middleName`, `namePrefix`, `nameSuffix`, and `nickname` are always `null` on web, and `realUserStatus` is always `'unknown'`.
+On first approval, Apple can return the person’s name and email alongside the identity token and authorization code. On later visits, `user.email` can come from the token. The library reads `user.id` from the token’s `sub` claim. Web credentials have `null` for `middleName`, `namePrefix`, `nameSuffix` and `nickname`, and `'unknown'` for `realUserStatus`.
 
 ## How redirect sign-in works
 
-In redirect mode the page leaves for Apple and comes back through a server. The steps are:
+A redirect spans two page loads. The first page starts the request, and the second one receives the result.
 
 1. `AppleAuth.signIn()` runs the same-origin check on `redirectUri`.
 2. It stores `{ state, rawNonce, returnTo }` in `sessionStorage` under `expo-apple-sign-in.web-pending`. `returnTo` is the path, query and hash of the current page.
-3. It navigates the tab to `https://appleid.apple.com/auth/authorize` with `client_id`, `redirect_uri`, `response_type=code id_token`, `response_mode=form_post`, `scope` (`fullName` is sent as `name`), `state`, and the SHA-256 hash of the nonce. The page unloads, so the promise from `signIn()` never settles. Without `sessionStorage` it rejects with `ERR_NOT_AVAILABLE` and the message `Web redirect sign-in needs sessionStorage and a browser window.`
-4. After the person confirms, Apple POSTs a form to `redirectUri`. The form carries `id_token`, `code`, `state`, `user` (on the first authorization only) or `error`.
+3. It navigates the tab to `https://appleid.apple.com/auth/authorize` with `client_id`, `redirect_uri`, `response_type=code id_token`, `response_mode=form_post`, `scope` when requested (`fullName` becomes `name`), `state`, and the SHA-256 hash of the nonce. The page unloads, so the promise from `signIn()` never settles. Without `sessionStorage` it rejects with `ERR_NOT_AVAILABLE` and the message `Web redirect sign-in needs sessionStorage and a browser window.`
+4. Apple sends a form to `redirectUri`. A successful response includes `id_token`, `code` and `state`, and may include `user` on first approval. An unsuccessful one carries `error` and `state`.
 5. A server route answers that POST with a small HTML page, as described in [Answer Apple's POST](#answer-apple-s-post). The page stores those fields in `sessionStorage` under `expo-apple-sign-in.web-result` and replaces the location with `returnTo`.
-6. The app loads again in the same tab. The library reads the stored result and removes both storage keys, so a result is delivered once.
+6. The app loads again in the same tab. When the library finds a result, it removes both records and checks the returned `state` against the pending request before it accepts a token or a cancellation. A missing or mismatched state ends that attempt.
 
 `sessionStorage` belongs to one tab. The result reaches only the tab that started sign-in, and a POST that lands in another tab ends with an error instead of a credential (see the table in [Errors on web](#errors-on-web)).
 
-After the app loads again, the next call to `AppleAuth.request()` or `AppleAuth.signIn()` returns the stored result without leaving the page. That call skips the configuration check, so it works before `AppleAuth.configure` runs. Three things start that call for you or tell you that it is due:
+On the return page, `AppleAuth.request()` or `AppleAuth.signIn()` picks up the result before checking the configuration. This works even if the app hasn’t called `AppleAuth.configure` yet. Choose one place to handle the result.
 
-- `AppleButton` runs its handler again when it mounts, and ignores `disabled` while doing so. With an `onPress` prop it calls `onPress`, so an adapter inside it receives Apple's result. Without one it runs the built-in flow, so `onSuccess`, `onCancel` and `onError` fire. See [Apple button](/guides/button#after-a-web-redirect).
+- [AppleButton](/guides/button#after-a-web-redirect) runs its handler once on mount. A custom `onPress` can call an adapter. The built-in handler calls one of `onSuccess`, `onCancel` or `onError`. If a provider needs time to load, wait to mount the button. A disabled button still handles an earlier press.
 - `useAppleAuth` calls its own `signIn` when it mounts and sets `credential` or `error`. See [useAppleAuth hook](/guides/hook#after-a-web-redirect).
 - `AppleAuth.hasWebRedirectResult()` returns `true` while a result waits and nothing has claimed it. Code that renders neither `AppleButton` nor `useAppleAuth` on the return page checks it at startup and calls `AppleAuth.signIn()` or its adapter. See [Usage](/guides/usage#pick-up-a-web-redirect-result).
 
-Only one of them replays a given result: the first one to mount. `AppleAuth.getCurrentCredential()` also returns the credential from a redirect.
+The first mounted button or hook claims the result, even in React Strict Mode. `AppleAuth.getCurrentCredential()` can show a successful return before the exchange. Reading it leaves the response available to the sign-in handler.
 
 ## Answer Apple's POST
 
-Apple sends the result of a redirect sign-in as a POST to `redirectUri`, so a route on your server has to answer it. A static file host cannot. `handleAppleWebRedirect` from `expo-apple-sign-in/server` is that route. For any method other than POST it returns `405` with `Allow: POST`, so a GET to the route gets a 405. For a POST it returns an HTML page with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. The page stores only `id_token`, `code`, `state`, `user` and `error` in `sessionStorage`, then calls `location.replace(returnTo)`. It accepts `returnTo` only when it starts with `/` and the second character is not `/` or `\`. Otherwise it goes to `/`.
+Use `handleAppleWebRedirect` from `expo-apple-sign-in/server` at the Return URL. A static file host alone cannot answer the POST. The handler returns `405` with `Allow: POST` for other methods. For a POST it returns HTML with `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
+
+The page reads the first value of each Apple field, drops empty values and stores the rest in `sessionStorage`, then calls `location.replace(returnTo)`. The destination must start with a single slash. If the next character is a backslash, the path contains a tab or line break, or the pending record is unreadable, the browser goes to `/`.
 
 In Expo Router, an API route file serves the path of its name. This file serves `/auth/callback`:
 
@@ -170,12 +173,12 @@ Apple JS rejects with a plain object such as `{ error: 'popup_closed_by_user' }`
 If your site sends a Content Security Policy and uses the popup, allow scripts from Apple's host so the library can load Apple JS:
 
 ```text
-script-src 'self' https://appleid.apple.com
+script-src 'self' https://appleid.cdn-apple.com
 ```
 
-Without that entry, the browser blocks the script and sign-in rejects with `ERR_NOT_AVAILABLE`.
+If your policy allows only the previous script host, add `https://appleid.cdn-apple.com` before upgrading. Keep `https://appleid.apple.com` if you still preload a script from there. A blocked script produces `ERR_NOT_AVAILABLE`.
 
-Redirect mode does not load Apple JS. It needs the browser to load `https://appleid.apple.com` as a top-level navigation of the tab. The page that `handleAppleWebRedirect` returns uses an inline script, and the handler sends no Content Security Policy of its own. If your server adds one to the route response, it must allow inline scripts, or the route must not send one.
+A redirect sends the browser to `https://appleid.apple.com`. The callback page runs a small inline script to return the person to the app. If you set a policy on that route, allow that script with [a CSP hash](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#unsafe_inline_script). Calculate it from the exact contents of the executable script, including whitespace. The form values live in a separate JSON block. Recheck the hash when you update the library.
 
 ## Test locally through a tunnel
 

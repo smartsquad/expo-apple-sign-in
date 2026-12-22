@@ -1,6 +1,5 @@
-import { AppleAuth } from '../apple-auth'
-import { AppleAuthError, EAppleAuthErrorCode } from '../errors'
 import type { TAppleCredential, TAppleSignInOptions } from '../types'
+import { providerCredential } from './credential'
 
 /** Identity token and raw nonce for Firebase's `apple.com` provider. */
 export type TFirebaseAppleCredential = {
@@ -35,13 +34,7 @@ export async function signInWithFirebase(
   signInWithCredential: (credential: TFirebaseAppleCredential) => Promise<unknown>,
   options?: TAppleSignInOptions
 ): Promise<{ credential: TAppleCredential; data: unknown }> {
-  const credential = await AppleAuth.signIn(options)
-  if (!credential.identityToken) {
-    throw new AppleAuthError(
-      EAppleAuthErrorCode.MissingIdentityToken,
-      'Cannot exchange Apple credentials with Firebase without an identity token.'
-    )
-  }
+  const credential = await providerCredential('Firebase', options)
   const data = await signInWithCredential(toFirebaseAppleCredential(credential))
 
   return { credential, data }

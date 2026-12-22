@@ -22,6 +22,6 @@ export const StyleSheet = {
 
 export const View = 'View'
 export const Text = 'Text'
-export const Pressable = 'Pressable'
+export const Pressable = jest.fn(() => null)
 export const Image = 'Image'
 export const ActivityIndicator = 'ActivityIndicator'

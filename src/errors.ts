@@ -37,7 +37,12 @@ export class AppleAuthError extends Error {
 
 /** Type guard for {@link AppleAuthError}. */
 export function isAppleAuthError(error: unknown): error is AppleAuthError {
-  return error instanceof AppleAuthError
+  try {
+    return error instanceof AppleAuthError
+  } catch {
+    // A bridge proxy can lose access to its prototype during teardown.
+    return false
+  }
 }
 
 /**
@@ -46,20 +51,18 @@ export function isAppleAuthError(error: unknown): error is AppleAuthError {
  * (`ASAuthorizationError.canceled`).
  */
 export function isCancelledError(error: unknown): boolean {
-  if (isAppleAuthError(error)) {
-    return error.code === EAppleAuthErrorCode.Canceled
-  }
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = String((error as { code?: unknown }).code)
+  try {
+    const code = (error as { code?: unknown } | null)?.code
+
     return (
       code === EAppleAuthErrorCode.Canceled ||
-      code === 'ERR_REQUEST_CANCELED' ||
       code === 'ERR_CANCELED' ||
-      code === '1001'
+      code === '1001' ||
+      code === 1001
     )
+  } catch {
+    return false
   }
-
-  return false
 }
 
 /**
@@ -69,40 +72,40 @@ export function isCancelledError(error: unknown): boolean {
  * message. Anything else becomes `ERR_REQUEST_UNKNOWN`.
  */
 export function normalizeAppleError(error: unknown): AppleAuthError {
-  if (error instanceof AppleAuthError) {
-    return error
+  const fallback = 'Apple sign-in failed'
+  try {
+    if (isAppleAuthError(error)) {
+      return error
+    }
+    if (typeof error === 'object' && error !== null) {
+      const { code, message, name } = error as Record<string, unknown>
+      if (
+        code === 1001 ||
+        code === '1001' ||
+        [code, name, message].some((value) => typeof value === 'string' && /cancel/i.test(value))
+      ) {
+        return new AppleAuthError(
+          EAppleAuthErrorCode.Canceled,
+          'The user canceled Apple sign-in.',
+          error
+        )
+      }
+
+      const detail = typeof message === 'string' ? message : ''
+      if (typeof code === 'string' && code.startsWith('ERR_')) {
+        return new AppleAuthError(code, detail || fallback, error)
+      }
+      const parsed = detail.match(/^(ERR_[A-Z0-9_]+):\s*(.*)$/)
+      if (parsed) {
+        return new AppleAuthError(parsed[1], parsed[2] || detail, error)
+      }
+      if (error instanceof Error) {
+        return new AppleAuthError(EAppleAuthErrorCode.Unknown, detail, error)
+      }
+    }
+  } catch {
+    // A native error can expose bridge properties that throw when read.
   }
 
-  if (typeof error === 'object' && error !== null) {
-    const maybe = error as { code?: unknown; message?: unknown; name?: unknown }
-    const raw = [maybe.code, maybe.name, maybe.message]
-      .filter((value) => typeof value === 'string')
-      .join(' ')
-    const message =
-      typeof maybe.message === 'string' && maybe.message.length > 0
-        ? maybe.message
-        : 'Apple sign-in failed'
-
-    if (/cancel/i.test(raw) || raw.includes('ERR_REQUEST_CANCELED')) {
-      return new AppleAuthError(
-        EAppleAuthErrorCode.Canceled,
-        'The user canceled Apple sign-in.',
-        error
-      )
-    }
-    if (typeof maybe.code === 'string' && maybe.code.startsWith('ERR_')) {
-      return new AppleAuthError(maybe.code, message, error)
-    }
-    const parsed =
-      typeof maybe.message === 'string' ? maybe.message.match(/^(ERR_[A-Z0-9_]+):\s*(.*)$/) : null
-    if (parsed) {
-      return new AppleAuthError(parsed[1], parsed[2] || message, error)
-    }
-  }
-
-  if (error instanceof Error) {
-    return new AppleAuthError(EAppleAuthErrorCode.Unknown, error.message, error)
-  }
-
-  return new AppleAuthError(EAppleAuthErrorCode.Unknown, 'Apple sign-in failed', error)
+  return new AppleAuthError(EAppleAuthErrorCode.Unknown, fallback, error)
 }

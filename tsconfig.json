@@ -2,7 +2,7 @@
   "compilerOptions": {
     "lib": ["dom", "DOM.Iterable", "esnext"],
     "types": ["jest"],
-    "jsx": "react-native",
+    "jsx": "react-jsx",
     "target": "esnext",
     "moduleResolution": "bundler",
     "module": "esnext",

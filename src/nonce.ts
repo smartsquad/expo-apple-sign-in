@@ -2,14 +2,15 @@ import { AppleAuthError, EAppleAuthErrorCode } from './errors'
 
 type TExpoGlobal = { uuidv4?: () => string }
 
-const HEX = '0123456789abcdef'
+const EWebCryptoLimit = 65_536
+const EHex = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0'))
 
 function bytesToHex(bytes: Uint8Array): string {
   let out = ''
   for (let i = 0; i < bytes.length; i += 1) {
-    const value = bytes[i]
-    out += HEX[(value >>> 4) & 0xf] + HEX[value & 0xf]
+    out += EHex[bytes[i]]
   }
+
   return out
 }
 
@@ -30,73 +31,74 @@ function uuidRandomHex(uuid: string): string {
   return hex.slice(0, 12) + hex.slice(13, 16) + hex.slice(17)
 }
 
-function randomBytes(size: number): Uint8Array {
-  const bytes = new Uint8Array(size)
-  const cryptoObject = globalThis.crypto
-  if (cryptoObject && typeof cryptoObject.getRandomValues === 'function') {
-    cryptoObject.getRandomValues(bytes)
+/**
+ * Returns a lowercase hex nonce from Web Crypto or Expo's native UUID generator.
+ * The default is 32 random bytes. Throws ERR_REQUEST_FAILED if neither source exists.
+ */
+export function generateNonce(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength)
+  const crypto = globalThis.crypto
+  if (typeof crypto?.getRandomValues === 'function') {
+    if (bytes.length <= EWebCryptoLimit) {
+      crypto.getRandomValues(bytes)
+    } else {
+      for (let offset = 0; offset < bytes.length; offset += EWebCryptoLimit) {
+        crypto.getRandomValues(bytes.subarray(offset, offset + EWebCryptoLimit))
+      }
+    }
 
-    return bytes
+    return bytesToHex(bytes)
   }
 
-  const uuidv4 = (globalThis as unknown as { expo?: TExpoGlobal }).expo?.uuidv4
+  const uuidv4 = (globalThis as { expo?: TExpoGlobal }).expo?.uuidv4
   if (typeof uuidv4 !== 'function') {
     throw noSecureRandomError()
   }
 
   let hex = ''
-  while (hex.length < size * 2) {
+  while (hex.length < bytes.length * 2) {
     hex += uuidRandomHex(uuidv4())
   }
-  for (let i = 0; i < size; i += 1) {
-    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
-  }
 
-  return bytes
+  return hex.slice(0, bytes.length * 2)
 }
 
-/**
- * Hex nonce from a secure random source, 32 bytes (64 hex characters) by
- * default. Uses crypto.getRandomValues when the runtime has it and Expo's
- * native uuidv4 on iOS and Android otherwise. Throws an AppleAuthError with
- * ERR_REQUEST_FAILED when neither exists.
- */
-export function generateNonce(byteLength = 32): string {
-  return bytesToHex(randomBytes(byteLength))
-}
+const K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]
 
 function rightRotate(value: number, amount: number): number {
   return (value >>> amount) | (value << (32 - amount))
 }
 
-/**
- * SHA-256 hex digest. Works in React Native, browsers, and Node without
- * `expo-crypto`. That extra package is the main reason current Supabase
- * Expo snippets are so noisy.
- */
+/** Synchronous SHA-256 digest of a UTF-8 string, in lowercase hex. */
 export function sha256Hex(message: string): string {
-  const encoder = new TextEncoder()
-  const bytes = encoder.encode(message)
-  const bitLength = bytes.length * 8
-  const withOne = bytes.length + 1
-  const paddedLength = Math.ceil((withOne + 8) / 64) * 64
-  const padded = new Uint8Array(paddedLength)
-  padded.set(bytes)
-  padded[bytes.length] = 0x80
+  // Generated nonces are ASCII, so the common path can fill the padded block directly.
+  const utf8 = /[\u0080-\uffff]/.test(message) ? new TextEncoder().encode(message) : null
+  const length = utf8?.length ?? message.length
+  const bitLength = length * 8
+  const paddedLength = Math.ceil((length + 9) / 64) * 64
+  const buffer = new ArrayBuffer(paddedLength + 64 * Int32Array.BYTES_PER_ELEMENT)
+  const padded = new Uint8Array(buffer, 0, paddedLength)
+  if (utf8) {
+    padded.set(utf8)
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      padded[i] = message.charCodeAt(i)
+    }
+  }
+  padded[length] = 0x80
 
-  const view = new DataView(padded.buffer)
-  view.setUint32(paddedLength - 4, bitLength, false)
-
-  const k = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ]
+  const view = new DataView(buffer, 0, paddedLength)
+  view.setUint32(paddedLength - 8, bitLength / 2 ** 32)
+  view.setUint32(paddedLength - 4, bitLength)
 
   let h0 = 0x6a09e667
   let h1 = 0xbb67ae85
@@ -107,7 +109,7 @@ export function sha256Hex(message: string): string {
   let h6 = 0x1f83d9ab
   let h7 = 0x5be0cd19
 
-  const w = new Int32Array(64)
+  const w = new Int32Array(buffer, paddedLength)
 
   for (let offset = 0; offset < paddedLength; offset += 64) {
     for (let i = 0; i < 16; i += 1) {
@@ -131,7 +133,7 @@ export function sha256Hex(message: string): string {
     for (let i = 0; i < 64; i += 1) {
       const S1 = rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)
       const ch = (e & f) ^ (~e & g)
-      const temp1 = (h + S1 + ch + k[i] + w[i]) | 0
+      const temp1 = (h + S1 + ch + K[i] + w[i]) | 0
       const S0 = rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)
       const maj = (a & b) ^ (a & c) ^ (b & c)
       const temp2 = (S0 + maj) | 0
@@ -156,15 +158,18 @@ export function sha256Hex(message: string): string {
     h7 = (h7 + h) | 0
   }
 
-  const digest = new Uint8Array(32)
-  const digestView = new DataView(digest.buffer)
-  digestView.setUint32(0, h0, false)
-  digestView.setUint32(4, h1, false)
-  digestView.setUint32(8, h2, false)
-  digestView.setUint32(12, h3, false)
-  digestView.setUint32(16, h4, false)
-  digestView.setUint32(20, h5, false)
-  digestView.setUint32(24, h6, false)
-  digestView.setUint32(28, h7, false)
-  return bytesToHex(digest)
+  return (
+    hexWord(h0) +
+    hexWord(h1) +
+    hexWord(h2) +
+    hexWord(h3) +
+    hexWord(h4) +
+    hexWord(h5) +
+    hexWord(h6) +
+    hexWord(h7)
+  )
+}
+
+function hexWord(word: number): string {
+  return EHex[word >>> 24] + EHex[(word >>> 16) & 255] + EHex[(word >>> 8) & 255] + EHex[word & 255]
 }

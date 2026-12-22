@@ -1,40 +1,63 @@
 import { AppleAuthError, EAppleAuthErrorCode } from './errors'
-import type {
-  TAppleCredential,
-  TAppleRealUserStatus,
-  TAppleUser,
-  TNativeSignInResult,
-} from './types'
+import type { TAppleCredential, TAppleRealUserStatus, TNativeSignInResult } from './types'
 
-function asString(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') {
+export function asString(value: unknown): string | null {
+  return typeof value === 'string' ? value.trim() || null : null
+}
+
+function realUserStatus(value: TNativeSignInResult['realUserStatus']): TAppleRealUserStatus {
+  if (value === 'likelyReal' || value === '2') {
+    return 'likelyReal'
+  }
+
+  // Apple's raw value is 0. Keep accepting 3 for callers using the older mapping.
+  return value === 'unsupported' || value === '0' || value === '3' ? 'unsupported' : 'unknown'
+}
+
+export function readJsonObject(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== 'string') {
     return null
   }
-  const trimmed = value.trim()
-
-  return trimmed.length > 0 ? trimmed : null
-}
-
-function realUserStatus(value: string | null | undefined): TAppleRealUserStatus {
-  switch (value) {
-    case 'likelyReal':
-    case '2':
-      return 'likelyReal'
-    case 'unsupported':
-    case '3':
-      return 'unsupported'
-    default:
-      return 'unknown'
+  try {
+    const value: unknown = JSON.parse(raw)
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
   }
 }
 
-/**
- * Normalizes a native or web sign-in result into a {@link TAppleCredential}. Missing or blank
- * strings become null, and `rawNonce` is returned as `nonce`. Throws `ERR_MISSING_IDENTITY_TOKEN`
- * when the result has no identity token.
- */
+/** Decoding provides missing profile fields. The caller's backend verifies the signature. */
+export function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const payload = token.split('.', 2)[1]
+  if (!payload) {
+    return null
+  }
+  try {
+    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
+    if (typeof atob !== 'function') {
+      const { Buffer } = globalThis as {
+        Buffer?: { from(value: string, encoding: string): { toString(encoding: string): string } }
+      }
+
+      return readJsonObject(Buffer?.from(base64, 'base64').toString('utf8'))
+    }
+    const binary = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='))
+    if (/[\u0080-\u00ff]/.test(binary)) {
+      const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+
+      return readJsonObject(new TextDecoder().decode(bytes))
+    }
+
+    return readJsonObject(binary)
+  } catch {
+    return null
+  }
+}
+
 export function toAppleCredential(result: TNativeSignInResult, rawNonce: string): TAppleCredential {
-  const identityToken = asString(result.identityToken)
+  const identityToken = asString(result?.identityToken)
   if (!identityToken) {
     throw new AppleAuthError(
       EAppleAuthErrorCode.MissingIdentityToken,
@@ -42,76 +65,25 @@ export function toAppleCredential(result: TNativeSignInResult, rawNonce: string)
     )
   }
 
-  const user: TAppleUser = {
-    id: asString(result.user),
-    email: asString(result.email),
-    givenName: asString(result.givenName),
-    familyName: asString(result.familyName),
-    middleName: asString(result.middleName),
-    namePrefix: asString(result.namePrefix),
-    nameSuffix: asString(result.nameSuffix),
-    nickname: asString(result.nickname),
-  }
+  const id = asString(result.user)
+  const email = asString(result.email)
+  const claims = id && email ? null : decodeJwtPayload(identityToken)
 
   return {
     identityToken,
     authorizationCode: asString(result.authorizationCode),
     nonce: rawNonce,
     state: asString(result.state),
-    user,
-    realUserStatus: realUserStatus(result.realUserStatus),
-  }
-}
-
-/** Decodes a JWT payload without verifying the signature. Returns null for a malformed token. */
-export function decodeJwtPayload(token: string): Record<string, unknown> | null {
-  const parts = token.split('.')
-  if (parts.length < 2) {
-    return null
-  }
-  try {
-    const normalized = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-    const padded = normalized.padEnd(normalized.length + ((4 - (normalized.length % 4)) % 4), '=')
-    const json = decodeBase64(padded)
-    return JSON.parse(json) as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-function decodeBase64(value: string): string {
-  if (typeof atob === 'function') {
-    return atob(value)
-  }
-  const nodeBuffer = (
-    globalThis as {
-      Buffer?: { from: (data: string, enc: string) => { toString: (enc: string) => string } }
-    }
-  ).Buffer
-  if (nodeBuffer) {
-    return nodeBuffer.from(value, 'base64').toString('utf8')
-  }
-  throw new Error('No base64 decoder available')
-}
-
-/**
- * Fills a missing `user.id` from the identity token's `sub` claim and a missing `user.email` from
- * its `email` claim. Every other user field is kept as is.
- */
-export function enrichUserFromToken(credential: TAppleCredential): TAppleCredential {
-  if (credential.user.email && credential.user.id) {
-    return credential
-  }
-  const payload = decodeJwtPayload(credential.identityToken)
-  if (!payload) {
-    return credential
-  }
-  return {
-    ...credential,
     user: {
-      ...credential.user,
-      id: credential.user.id ?? (typeof payload.sub === 'string' ? payload.sub : null),
-      email: credential.user.email ?? (typeof payload.email === 'string' ? payload.email : null),
+      id: id ?? asString(claims?.sub),
+      email: email ?? asString(claims?.email),
+      givenName: asString(result.givenName),
+      familyName: asString(result.familyName),
+      middleName: asString(result.middleName),
+      namePrefix: asString(result.namePrefix),
+      nameSuffix: asString(result.nameSuffix),
+      nickname: asString(result.nickname),
     },
+    realUserStatus: realUserStatus(result.realUserStatus),
   }
 }

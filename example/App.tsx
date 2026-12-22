@@ -1,7 +1,7 @@
+import { AppleAuth, AppleButton, type AppleCredential } from 'expo-apple-sign-in'
 import { StatusBar } from 'expo-status-bar'
 import { useEffect, useState } from 'react'
 import { Platform, StyleSheet, Text, View } from 'react-native'
-import { AppleAuth, AppleButton, type AppleCredential } from 'expo-apple-sign-in'
 
 const clientId = process.env.EXPO_PUBLIC_APPLE_SERVICE_ID ?? ''
 const redirectUri = process.env.EXPO_PUBLIC_APPLE_REDIRECT_URI ?? ''
@@ -14,13 +14,14 @@ export default function App() {
     if (clientId && redirectUri) {
       AppleAuth.configure({ clientId, redirectUri, webMode: 'auto' })
     }
-    void AppleAuth.isAvailable().then(setAvailable)
+    AppleAuth.isAvailable().then(setAvailable)
   }, [])
 
   useEffect(() => {
-    const subscription = AppleAuth.addRevokeListener(() =>
+    const subscription = AppleAuth.addRevokeListener(() => {
+      AppleAuth.signOut()
       setMessage('Apple revoked the credential')
-    )
+    })
 
     return () => subscription.remove()
   }, [])

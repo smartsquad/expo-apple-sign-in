@@ -1,6 +1,6 @@
 {
   "name": "expo-apple-sign-in",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Universal Sign in with Apple for Expo SDK 58 / Modules 2.0. One API, configurable button, iOS + Android + Web. Clerk, Supabase, and Firebase ready.",
   "main": "build/index.js",
   "types": "build/index.d.ts",
@@ -59,21 +59,32 @@
     "expo-module.config.json"
   ],
   "scripts": {
-    "build": "node internal/module-scripts/build.js && node internal/module-scripts/build.js plugin",
+    "benchmark": "node internal/benchmark.js",
+    "benchmark:device": "node internal/prepare-device.mjs",
+    "build": "node internal/module-scripts/build.js build",
+    "deps:check": "node internal/dependencies.mjs",
+    "deps:update": "node internal/dependencies.mjs --update",
     "example:web": "npm run web --prefix example",
-    "clean": "node internal/module-scripts/clean.js && node internal/module-scripts/clean.js plugin",
-    "lint": "eslint src/ plugin/src/ tests/ e2e.config.ts",
+    "clean": "node internal/module-scripts/build.js clean",
+    "lint": "eslint src/ plugin/src/ tests/ internal/ example/*.js example/App.tsx example/scripts/ e2e.config.ts",
     "test": "jest --testEnvironment=node",
-    "test:e2e": "e2e run tests/example.e2e.ts --target example && e2e run tests/docs.e2e.ts --target docs",
-    "test:e2e:docs": "e2e run tests/docs.e2e.ts --target docs",
-    "test:e2e:example": "e2e run tests/example.e2e.ts --target example",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p plugin",
+    "test:android": "bash tests/android.sh",
+    "test:invariants": "bash tests/prove.sh",
+    "test:ios": "bash tests/ios.sh",
+    "test:mutations": "stryker run",
+    "test:package": "node internal/verify-package.mjs",
+    "test:providers": "node internal/verify-package.mjs --providers",
+    "test:performance": "node internal/benchmark.js --check",
+    "test:e2e": "npm run test:e2e:example && npm run test:e2e:docs",
+    "test:e2e:docs": "npm run docs:build && e2e run tests/docs.e2e.ts --target docs",
+    "test:e2e:example": "e2e run tests/example.e2e.ts --target example && e2e run tests/redirect.e2e.ts --target redirect",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p plugin && tsc --noEmit -p tests",
     "docs:dev": "vitepress dev docs --host 127.0.0.1 --port 43173",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs --host 127.0.0.1 --port 43173",
-    "prepare": "node internal/module-scripts/prepare.js",
-    "open:ios": "node internal/module-scripts/open-ios.js",
-    "open:android": "node internal/module-scripts/open-android.js"
+    "prepare": "node internal/module-scripts/build.js prepare",
+    "open:ios": "node internal/module-scripts/open.js ios",
+    "open:android": "node internal/module-scripts/open.js android"
   },
   "keywords": [
     "expo",
@@ -101,28 +112,35 @@
   "license": "MIT",
   "homepage": "https://exsi.smartsquad.io/",
   "devDependencies": {
-    "@babel/core": "^7.26.0",
-    "@e2e-dev/web": "^0.13.0",
+    "@babel/core": "^7.29.21",
+    "@e2e-dev/web": "^0.17.2",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/jest-runner": "^10.2.0",
     "@types/jest": "^30.0.0",
-    "@types/node": "^22.20.3",
-    "@types/react": "~19.3.0",
-    "babel-jest": "^30.0.0",
-    "babel-preset-expo": "~58.0.16",
-    "e2e": "^0.18.0",
-    "eslint": "~9.39.4",
-    "eslint-config-universe": "^15.0.3",
-    "expo": "~58.0.12",
-    "expo-modules-core": "~58.0.20",
-    "jest": "^30.0.0",
-    "jest-expo": "~58.0.11",
-    "prettier": "^3.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "~19.3.4",
+    "@types/react-dom": "~19.3.0",
+    "babel-jest": "^30.5.2",
+    "babel-preset-expo": "~58.0.31",
+    "e2e": "^0.26.1",
+    "esbuild": "^0.28.2",
+    "eslint": "~9.39.5",
+    "eslint-config-universe": "^16.1.2",
+    "expo": "~58.1.4",
+    "expo-modules-core": "~58.2.3",
+    "fast-check": "^5.0.1",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "jest-expo": "~58.0.17",
+    "prettier": "^3.10.3",
     "react": "19.3.0",
-    "react-native": "0.88.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
     "typescript": "~6.0.3",
     "vitepress": "^1.6.4",
-    "vitepress-plugin-group-icons": "^1.7.6",
-    "vitepress-plugin-llms": "^1.13.5",
-    "vue": "^3.5.42"
+    "vitepress-plugin-group-icons": "^1.8.2",
+    "vitepress-plugin-llms": "^1.15.0",
+    "vue": "^3.5.48"
   },
   "peerDependencies": {
     "expo": ">=58.0.0",
@@ -132,17 +150,34 @@
   "overrides": {
     "@docsearch/react": {
       "react": "$react",
+      "react-dom": "$react-dom",
       "@types/react": "$@types/react"
     }
   },
   "jest": {
     "testEnvironment": "node",
+    "collectCoverageFrom": [
+      "src/**/*.{ts,tsx}",
+      "!src/__tests__/**"
+    ],
+    "coverageDirectory": "<rootDir>/coverage",
+    "coverageThreshold": {
+      "global": {
+        "branches": 100,
+        "functions": 100,
+        "lines": 100,
+        "statements": 100
+      }
+    },
     "roots": [
       "<rootDir>/src"
     ],
     "transform": {
       "^.+\\.(js|jsx|ts|tsx)$": "babel-jest"
     },
+    "transformIgnorePatterns": [
+      "/node_modules/(?!fast-check/)"
+    ],
     "moduleNameMapper": {
       "^react-native$": "<rootDir>/src/__tests__/mocks/react-native.ts",
       "^expo$": "<rootDir>/src/__tests__/mocks/expo.ts"

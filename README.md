@@ -59,9 +59,11 @@ npx expo prebuild
 npx expo run:ios
 ```
 
+Use `npx expo run:android` for the Android build. On web, the [setup guide](https://exsi.smartsquad.io/setup/web.html) covers the Return URL and the server route you need for a full-page redirect.
+
 ## Quick start
 
-On iOS the library signs in with your app's App ID, so it needs no configuration. Android and web open Apple's web flow, which needs a Services ID and an HTTPS Return URL registered in the Apple Developer portal. Pass both to `AppleAuth.configure` once, then render `AppleButton`:
+On iOS, enable Sign in with Apple for your app's App ID. You can skip `AppleAuth.configure` in an iOS-only app. Android and web open Apple's web flow, which needs a Services ID and an HTTPS Return URL registered in the Apple Developer portal. Pass both to `AppleAuth.configure` once. On web, the Return URL must share the page's scheme, host and port. The button below uses a popup in the browser.
 
 ```tsx
 import { useState, type ReactElement } from 'react'
@@ -93,11 +95,15 @@ export default function App(): ReactElement {
 
 `AppleAuth.signIn()`, which the button calls, returns the same credential on every platform. It hashes the nonce with SHA-256 before sending it to Apple and puts the raw nonce on `credential.nonce`, which is the value Supabase and Firebase check against the identity token. Do not hash it again.
 
+The example above shows the Apple user ID. Your app still needs a session. If you use [Supabase](https://exsi.smartsquad.io/providers/supabase.html), [Clerk](https://exsi.smartsquad.io/providers/clerk.html) or [Firebase](https://exsi.smartsquad.io/providers/firebase.html), run the adapter from the button's `onPress`. It asks Apple for the credential itself. Calling it from `onSuccess` would open the sheet twice.
+
+If you run your own backend, use `onSuccess` to [send the credential for verification](https://exsi.smartsquad.io/guides/backend.html). Save the person's name when Apple first supplies it. Later sign-ins can still include an email address, but the token never carries the name.
+
 ## Demo
 
 The [`example`](example/) folder is a single-screen Expo SDK 58 app that installs this package from the parent folder (`file:..`) and shows `AppleButton`. iOS and Android need a development build. Expo Go cannot load the native module.
 
-From the repository root:
+Start in the repository root and install both sets of dependencies.
 
 ```bash
 npm install
@@ -106,19 +112,19 @@ npm install
 npx expo run:ios
 ```
 
-`npx expo run:ios` compiles the development client and opens it on a simulator or a device. Android is the same kind of build:
+`npx expo run:ios` compiles the development client and opens it on a simulator or device. For Android, run the following command in `example/`.
 
 ```bash
 npx expo run:android
 ```
 
-Web does not need a native build. From `example/`:
+You can try the interface in a browser without a native build. In `example/`, start the development server on port `43180`.
 
 ```bash
-npx expo start --web --port 43180 --host lan
+npm run web
 ```
 
-That dev server can only do popup sign-in. To try the redirect mode as well, run `npm run build` at the repository root, then `npm run web:serve` in `example/`. Web sign-in needs an HTTPS host that Apple accepts, such as a tunnel, and the [local testing guide](https://exsi.smartsquad.io/guides/local-testing.html) walks through it.
+The example uses `webMode: 'auto'`. Desktop browsers normally open a popup. Mobile browsers redirect the tab, so they need a route that accepts Apple's POST. For both modes, run `npm run build` at the repository root, then `npm run web:serve` in `example/`. The [local testing guide](https://exsi.smartsquad.io/guides/local-testing.html) explains how to set the environment variables and register the HTTPS tunnel with Apple.
 
 Android and web read `EXPO_PUBLIC_APPLE_SERVICE_ID` and `EXPO_PUBLIC_APPLE_REDIRECT_URI`, either exported in the shell or written in `example/.env`. iOS signs in with the app's App ID. Set `ios.bundleIdentifier` in `example/app.json` to an App ID that has Sign in with Apple enabled, then rebuild. The same steps are on the [demo page](https://exsi.smartsquad.io/examples.html).
 
@@ -132,21 +138,23 @@ The web recording shows Brave on Android with the redirect mode.
 
 ## Providers
 
-Each adapter runs Sign in with Apple and hands the result to your auth service in one call:
+Call the adapter from `onPress`. Each one asks Apple for a credential and sends it to the provider. You can import it from `expo-apple-sign-in` or the provider entry below.
 
-- [Supabase](https://exsi.smartsquad.io/providers/supabase.html): `signInWithSupabase(supabase)` from `expo-apple-sign-in/supabase` calls `signInWithIdToken` with the identity token and the raw nonce.
-- [Clerk](https://exsi.smartsquad.io/providers/clerk.html): `signInWithClerk({ signIn, signUp, setActive })` from `expo-apple-sign-in/clerk` sends the identity token with the `oauth_token_apple` strategy and follows Clerk's transfer step when the Apple Account already has a Clerk user.
-- [Firebase](https://exsi.smartsquad.io/providers/firebase.html): `signInWithFirebase(signInWithCredential)` from `expo-apple-sign-in/firebase` passes the identity token and the raw nonce to your Firebase sign-in function.
+| Provider | Call | What to check |
+| --- | --- | --- |
+| [Supabase](https://exsi.smartsquad.io/providers/supabase.html) (`expo-apple-sign-in/supabase`) | `signInWithSupabase(supabase)` | Check `data.error` before saving the first name and last name to the profile. |
+| [Clerk](https://exsi.smartsquad.io/providers/clerk.html) (`expo-apple-sign-in/clerk`) | `signInWithClerk({ signIn, signUp, setActive })` | Wait for both legacy hooks to load before mounting the button. The adapter handles returning users and reports `createdSessionId`. |
+| [Firebase](https://exsi.smartsquad.io/providers/firebase.html) (`expo-apple-sign-in/firebase`) | `signInWithFirebase(signInWithCredential)` | Your callback receives the identity token and raw nonce. Use them to build the Apple credential for your Firebase SDK. |
 
 ## Why this package
 
-Sign in with Apple works differently on each platform: iOS shows a native sheet, while Android and web have to go through Apple's web flow with a Services ID. This package puts those paths behind one call and one credential shape, so the code that talks to your backend is the same on iOS, Android and web. It also handles the nonce for you and ships adapters for the three common auth providers. The [comparison](https://exsi.smartsquad.io/comparison.html) shows how it relates to other Sign in with Apple packages for React Native and Expo.
+On iOS, Apple presents a native sheet. On Android and web, the same person signs in through Apple's web flow with a Services ID. In both cases your backend receives the same credential shape, so it can use one handler for all three platforms. The [comparison](https://exsi.smartsquad.io/comparison.html) covers the tradeoffs and bundle sizes.
 
-Google Sign-In is not this package. [react-native-nitro-google-signin](https://react-native-nitro-google-sign-in.github.io/) is the library to use for that, on Android Credential Manager and on iOS. If the app needs Sign in with Apple and cannot take Expo SDK 58, [@invertase/react-native-apple-authentication](https://github.com/invertase/react-native-apple-authentication) is the one to use, including its Android module. Both are good libraries.
+For Sign in with Apple on earlier Expo SDKs, see [@invertase/react-native-apple-authentication](https://github.com/invertase/react-native-apple-authentication). If your app also offers Google Sign-In, [react-native-nitro-google-signin](https://react-native-nitro-google-sign-in.github.io/) covers Android Credential Manager and iOS.
 
 ## Agent skill
 
-The repository ships an Agent Skill that teaches coding agents the `expo-apple-sign-in` API, the nonce rule, the Apple Developer setup for each platform, and the Supabase, Clerk, and Firebase adapters. Install it with the `skills` CLI:
+The [agent skill](skills/expo-apple-sign-in/SKILL.md) covers the library API, the nonce rule, Apple Developer setup and the three provider adapters. You can install it from the repository with the `skills` CLI.
 
 ```bash
 npx skills add smartsquad/expo-apple-sign-in
@@ -160,17 +168,20 @@ The [documentation site](https://exsi.smartsquad.io/) covers [requirements](http
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) describes the change workflow. Run these checks before you open a pull request, because CI runs the same five on every pull request into `main`:
+[Contributing](CONTRIBUTING.md) explains how to set up the library and the example. From the repository root, you can check a change and try the package a user would install.
 
 ```bash
-npm test
+npm test -- --runInBand --coverage
 npm run typecheck
-npm run lint
+npm run lint -- --max-warnings 0
 npm run build
+npm run test:package
 npm run docs:build
 ```
 
-CI runs ESLint with `--max-warnings 0`, so a single warning fails the pull request. For questions, read [SUPPORT.md](SUPPORT.md). Report a vulnerability by email as [SECURITY.md](SECURITY.md) describes, never in a public issue. Everyone who takes part in the project follows the [code of conduct](CODE_OF_CONDUCT.md).
+To try sign-in without an Apple account, follow the [local testing guide](https://exsi.smartsquad.io/guides/local-testing.html). The [verification notes](VERIFICATION.md) connect past fixes to tests and explain what the benchmarks and proofs cover.
+
+For questions, read [SUPPORT.md](SUPPORT.md). Report a vulnerability by email as [SECURITY.md](SECURITY.md) describes, never in a public issue. Everyone who takes part in the project follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

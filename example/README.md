@@ -1,6 +1,6 @@
 # Apple Sign In Example
 
-Compact Expo SDK 58 app that links `expo-apple-sign-in` (`file:..`) and shows the HIG `AppleButton`.
+This Expo SDK 58 app loads the library from its parent folder. It shows the Apple user ID, the email when available and the length of the identity token. The token itself stays off the screen. When Apple revokes access on iOS, the app clears the credential and replaces the profile with a message.
 
 <p>
   <img alt="Supports Expo iOS" src="https://img.shields.io/badge/iOS-4630EB.svg?style=flat-square&logo=APPLE&labelColor=999999&logoColor=fff" />
@@ -8,23 +8,11 @@ Compact Expo SDK 58 app that links `expo-apple-sign-in` (`file:..`) and shows th
   <img alt="Supports Expo Web" src="https://img.shields.io/badge/web-4630EB.svg?style=flat-square&logo=GOOGLE-CHROME&labelColor=4285F4&logoColor=fff" />
 </p>
 
-## Expo Go
+## Run the example
 
-**Not compatible with Expo Go** on iOS or Android. This package ships a custom Expo Modules 2.0 native module (`ExpoAppleSignIn`). Expo Go only includes modules that ship inside the Go client.
-
-Use a **development build**:
+Start at the repository root. Installing the root package builds the config plugin and the server entry point. The example has its own dependencies because it runs as a separate Expo app.
 
 ```sh
-npx expo run:ios
-npx expo run:android
-```
-
-Web does not need that native module. `npm run web` works in a browser.
-
-## How to use
-
-```sh
-# from the repo root
 npm install
 cd example
 npm install
@@ -37,24 +25,43 @@ npm run start
 | `npm run web` | Web dev server on port `43180` (popup sign-in only) |
 | `npm run web:export` | Static web export to `example/dist` |
 | `npm run web:serve` | Export, then serve it on port `43181` and answer Apple's POST |
-| `npm run ios` | Dev client + iOS |
-| `npm run android` | Dev client + Android |
+| `npm run ios` | Build and open the iOS app. |
+| `npm run android` | Build and open the Android app. |
 
-### Android + web
+## Try it without an Apple account
 
-Set a Services ID and an HTTPS Return URL (optional on iOS):
+From the repository root, run `npm run test:e2e:example` after [installing Chromium](../CONTRIBUTING.md#browser-tests). The tests submit sample Apple responses to the local web server. They cover the first sign-in, a returning user, cancellation and malformed replies. The [provider checks](../CONTRIBUTING.md#check-the-package-a-user-installs) use a local Firebase account and simulated Supabase responses.
+
+## Set up sign-in
+
+iOS uses the app’s bundle identifier. Enable Sign in with Apple for that App ID and build the app with your development team. Both native platforms need development builds because Expo Go can’t load `ExpoAppleSignIn`. You can try the interface in a browser without a native build.
+
+For Android and web, register a Services ID and an HTTPS Return URL with Apple. Set these variables before starting Expo.
 
 ```sh
 export EXPO_PUBLIC_APPLE_SERVICE_ID=com.example.app.web
 export EXPO_PUBLIC_APPLE_REDIRECT_URI=https://app.example.com/auth/callback
 ```
 
-Or put the same keys in `example/.env`.
+You can also put these values in `example/.env`. Export the app again after a change. With either value missing, pressing the button on Android or web shows the configuration error.
 
-Apple rejects `localhost` and IP addresses as Return URLs, so web sign-in needs an HTTPS host. `npm run web` serves the app through the Expo dev server, which cannot answer Apple's POST, so it only runs popup sign-in.
+## Try a browser redirect
 
-`npm run web:serve` serves the export on `http://127.0.0.1:43181` and answers the POST to any path, so popup and redirect sign-in both work behind an HTTPS tunnel that points at that port. The server imports `expo-apple-sign-in/server` from the repository build, so run `npm run build` in the repository root first. The full walkthrough for web, Android, and iPhone is at [exsi.smartsquad.io/guides/local-testing](https://exsi.smartsquad.io/guides/local-testing.html).
+The example uses `webMode: 'auto'`. Most desktop browsers open a popup. Mobile browsers leave the page for Apple and come back through a POST to the Return URL. The Expo development server on port `43180` can’t answer that POST.
 
-## The idea behind the example
+Run `npm run web:serve` from `example/` to export the app and serve it on port `43181`. Point an HTTPS tunnel at that port and register a Return URL on the tunnel’s exact origin. Apple requires a domain name and won’t accept `localhost` or an IP address. The [local testing guide](https://exsi.smartsquad.io/guides/local-testing.html) walks through the tunnel and both native builds.
 
-Same shape as [expo/examples](https://github.com/expo/examples): one `App.tsx`, a short `README`, and the smallest `package.json` that still links the sibling module. The button calls `AppleAuth.signIn()`; the credential already includes the **raw** nonce for Supabase / Clerk / Firebase.
+The example stops after Apple returns a credential. For a provider session, use the [Supabase](https://exsi.smartsquad.io/providers/supabase.html), [Clerk](https://exsi.smartsquad.io/providers/clerk.html) or [Firebase](https://exsi.smartsquad.io/providers/firebase.html) example. Pass the raw `credential.nonce` to Supabase or Firebase. Clerk uses the identity token.
+
+## Measure the library with Hermes
+
+From the repository root, run `npm run build` and `npm run benchmark:device`. You need Git with the `v1.2.0` tag, `tar` and a native build environment. The script prints the path of a separate app under `agent-tools/release-check`. It installs the npm archive and copies the earlier JavaScript sources alongside it. Both versions use the same native module.
+
+Open the printed directory and run one of these commands with an emulator, simulator or device available.
+
+```sh
+NODE_ENV=production npx expo run:android --variant release
+NODE_ENV=production npx expo run:ios --configuration Release
+```
+
+The app shows the median time in microseconds per call. The left number is for `v1.2.0` and the right number is for the installed package. The comparison starts when the app opens and requires no sign-in. Leave the Services ID and Return URL unset to include the Android configuration error. See [Verification](../VERIFICATION.md) for the sample sizes and results.

@@ -6,13 +6,14 @@
 
 The library targets **Expo SDK 58** only. Its Swift and Kotlin modules are written with the Expo Modules 2.0 API, which earlier SDKs do not support, so the package cannot run on SDK 57 or older. The [Compatibility](/getting-started/compatibility) page lists the supported environments.
 
-The package declares `react` and `react-native` as peer dependencies without a version range, so it uses the versions your Expo SDK 58 project installs. The example app in the repository runs on these versions:
+Use the React and React Native versions that Expo selects for SDK 58. These are the versions in [the example app](https://github.com/smartsquad/expo-apple-sign-in/blob/develop/example/package.json).
 
 | Package | Version in `example/package.json` |
 | --- | --- |
-| `expo` | `~58.0.12` |
+| `expo` | `~58.1.4` |
+| `expo-modules-core` | `~58.2.3` |
 | `react` and `react-dom` | `19.3.0` |
-| `react-native` | `0.88.0` |
+| `react-native` | `0.88.2` |
 | `react-native-web` | `~0.21.4` |
 
 ## Development build

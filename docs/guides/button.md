@@ -55,7 +55,7 @@ A dismissed sheet calls `onCancel` and never `onError`. Configure Android and we
 | `accessibilityLabel` | `string` | the label text | Text that screen readers announce for the button. |
 | `accessibilityHint` | `string` | none | Extra description that screen readers announce after the label. |
 
-`AppleButton` also accepts every other `Pressable` prop, such as `testID` or `onLongPress`, and passes it to the underlying `Pressable`. The button sets `accessibilityRole` to `'button'` and reports `accessibilityState` with `disabled` and `busy`, so `busy` is `true` while its own sign-in runs. It replaces any `accessibilityRole` or `accessibilityState` you pass.
+`AppleButton` also accepts every other `Pressable` prop, such as `testID` or `onLongPress`, and passes it to the underlying `Pressable`. The button sets `accessibilityRole` to `'button'`. It updates `accessibilityState.disabled` and `accessibilityState.busy` as sign-in starts and finishes. Other fields, such as `selected`, keep the values you pass.
 
 The button also sets a minimum width of 200 points, horizontal padding of 16 points, and a pressed opacity of 0.86.
 
@@ -88,7 +88,7 @@ Pass the adapter call to `onPress` and never call it from `onSuccess`. With `onP
 :::
 
 ```tsx [SignInWithSupabase.tsx]
-import { createClient } from '@supabase/supabase-js'
+import { createClient, type AuthTokenResponse } from '@supabase/supabase-js'
 import { AppleButton, isCancelledError, signInWithSupabase } from 'expo-apple-sign-in'
 import { useState } from 'react'
 import type { ReactElement } from 'react'
@@ -102,7 +102,11 @@ export function SignInWithSupabase(): ReactElement {
   async function handlePress(): Promise<void> {
     setIsSigningIn(true)
     try {
-      await signInWithSupabase(supabase)
+      const { data } = await signInWithSupabase(supabase)
+      const { error } = data as AuthTokenResponse
+      if (error) {
+        Alert.alert('Sign in failed', error.message)
+      }
     } catch (error) {
       if (!isCancelledError(error)) {
         Alert.alert('Sign in failed', error instanceof Error ? error.message : 'Unknown error')
@@ -123,7 +127,9 @@ With `webMode: 'redirect'` or `'auto'`, [web sign-in](/setup/web#how-redirect-si
 - With an `onPress` prop, the button calls `onPress`. An adapter inside it, such as `signInWithSupabase`, runs again and receives Apple's result without a second Apple sheet.
 - Without `onPress`, the button runs the built-in flow, so `onSuccess`, `onCancel` or `onError` fires.
 
-The replay ignores `disabled`, because the person already pressed the button before they left. The button has to render on the page the user returns to, which is the page that started sign-in. Only one `AppleButton` or [`useAppleAuth`](/guides/hook#after-a-web-redirect) replays a given result, the first one to mount, and a result is delivered once. A page that renders neither follows [Usage](/guides/usage#pick-up-a-web-redirect-result).
+`disabled` prevents a new press. The button still delivers the result of the press that took the person to Apple. If your handler needs a provider that loads asynchronously, mount the button once the provider is ready. The [Clerk example](/providers/clerk#sign-in-with-apple) shows how.
+
+Only the first button or [hook](/guides/hook#after-a-web-redirect) to mount can claim a result. Put one of them on the return page, or [pick up the result yourself](/guides/usage#pick-up-a-web-redirect-result) if you use your own control.
 
 ## Custom label and content
 

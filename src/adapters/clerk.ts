@@ -1,6 +1,5 @@
-import { AppleAuth } from '../apple-auth'
-import { AppleAuthError, EAppleAuthErrorCode } from '../errors'
 import type { TAppleCredential, TAppleSignInOptions } from '../types'
+import { providerCredential } from './credential'
 
 type TClerkVerification = { status?: string | null } | null
 
@@ -67,14 +66,7 @@ export async function signInWithClerk(
   params: TClerkParams,
   options?: TAppleSignInOptions
 ): Promise<{ credential: TAppleCredential; createdSessionId: string | null }> {
-  const credential = await AppleAuth.signIn(options)
-  if (!credential.identityToken) {
-    throw new AppleAuthError(
-      EAppleAuthErrorCode.MissingIdentityToken,
-      'Cannot exchange Apple credentials with Clerk without an identity token.'
-    )
-  }
-
+  const credential = await providerCredential('Clerk', options)
   const createdSessionId = await exchangeAppleToken(params, credential)
   if (createdSessionId && params.setActive) {
     await params.setActive({ session: createdSessionId })

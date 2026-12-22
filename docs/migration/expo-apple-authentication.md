@@ -78,7 +78,7 @@ The table maps each `expo-apple-authentication` export to its replacement.
 | `credential.authorizationCode` | `credential.authorizationCode` | Still `string \| null`. |
 | `addRevokeListener(listener)` | `AppleAuth.addRevokeListener(listener)` | Both return a subscription with `remove()`. On Android and web the listener never runs. |
 | `refreshAsync`, `formatFullName` | none | |
-| `signOutAsync` | none | `AppleAuth.signOut()` clears only the in-memory credential, so it is not a replacement. |
+| `signOutAsync` | none | `AppleAuth.signOut()` clears the local credential and any unread web result. You still need to end your own session. |
 | `credential.fullName.namePrefix`, `middleName`, `nameSuffix`, `nickname` | `credential.user.namePrefix`, `middleName`, `nameSuffix`, `nickname` | Filled on iOS at the first authorization. Always `null` on Android and web. |
 | `error.code === 'ERR_REQUEST_CANCELED'` | `isCancelledError(error)` | Also matches `ERR_CANCELED` and `1001`. |
 

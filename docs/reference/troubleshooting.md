@@ -99,9 +99,9 @@ AppleAuth.configure({
 
 ### Name or email is null after the first sign-in
 
-Cause: Apple sends the name and the email only the first time a person authorizes your app. Later sign-ins return `null` for every name field: `givenName`, `familyName`, `middleName`, `namePrefix`, `nameSuffix`, and `nickname`. The name is never inside the identity token. The library fills `user.id` and `user.email` from the token when it can, so the email usually remains.
+Apple supplies the name on first approval and leaves it out of the identity token. A returning user can still have an email address because the library reads the token’s `email` claim when the platform omits it. Some managed accounts have no email address.
 
-Fix: Store the name in the first response, as shown in [Usage](/guides/usage#what-the-credential-contains). To test the first-time flow again, open Settings on the device, tap your name, tap Sign in with Apple, select your app, then tap Delete. On Android or web, open account.apple.com, select Sign-In & Security, then Sign in with Apple, and remove the app there. The next sign-in counts as a first authorization.
+[Save the name](/guides/usage#what-the-credential-contains) when you receive it. To repeat the first approval with a test account, open the account’s Sign in with Apple settings and remove the test app. The next sign-in asks for approval again.
 
 ### Supabase rejects the nonce
 
@@ -150,9 +150,9 @@ Fix: Start a new sign-in only after the previous one settles. `AppleButton` igno
 
 ### ERR_NOT_AVAILABLE on web
 
-Cause: The page has no browser document, or the Apple JS SDK did not load or did not initialize. A content blocker or a Content Security Policy that blocks `appleid.apple.com` prevents the script from loading.
+On web, a server render has no browser document. In a browser, check the network panel for the Apple JS request. A content blocker or a Content Security Policy can keep the script from loading.
 
-Fix: Allow scripts from `appleid.apple.com` and check the network tab for the SDK request. After a failed load the library removes the script tag, so the next call to `AppleAuth.signIn()` requests Apple JS again.
+Allow scripts from `https://appleid.cdn-apple.com` in the [page policy](/setup/web#content-security-policy). If your policy only lists the old script host, update it before deploying. The library removes a failed script tag, so the next press tries again.
 
 ### The browser blocks the Apple popup
 
@@ -189,9 +189,14 @@ Cause: One of these applies.
 - The page the user returns to renders neither `AppleButton` nor `useAppleAuth`, and it does not check `AppleAuth.hasWebRedirectResult()`, so nothing asks for the result.
 - The result came back in another tab. `sessionStorage` belongs to one tab, so the tab that started sign-in never receives it, and the other tab reports `ERR_REQUEST_FAILED` with `Apple sign-in returned to a tab with no pending sign-in. Start the sign-in again from this tab.`
 - The browser blocks `sessionStorage`, or the storage was cleared between the redirect and the return.
+- A provider button mounted before its SDK finished loading. A disabled button still handles a redirect. [Mount the Clerk button after both hooks load](/providers/clerk#sign-in-with-apple).
 - Something already took the result. The library delivers it once, and the first `AppleButton` or `useAppleAuth` to mount, or the first call to `signIn` or `request`, claims it.
 
 Fix: Render `AppleButton` or `useAppleAuth` on the page that starts sign-in, or check `AppleAuth.hasWebRedirectResult()` at startup and call `AppleAuth.signIn()` or your adapter when it is `true`, as [Usage](/guides/usage#pick-up-a-web-redirect-result) shows. Start sign-in again from the tab that should receive the result.
+
+### The callback page stays on “Signing in”
+
+If the POST returned HTML but the tab never went back to your app, open the browser console and look for a Content Security Policy error. A policy that blocks the [callback’s inline script](/setup/web#content-security-policy) stops the page before it can store the result or return to the app. Check the headers on the callback route itself.
 
 ### Apple's POST gets 405 or 404
 

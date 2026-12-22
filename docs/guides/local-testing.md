@@ -1,6 +1,23 @@
 # Test locally
 
-This page walks through signing in with real Apple accounts from the example app on a desktop browser, a phone browser, an Android device, and an iPhone, all from your own machine. Web and Android identify the app by a Services ID and send Apple to a Return URL, and Apple rejects `localhost` and IP addresses as domains and Return URLs. A tunnel gives your local server an HTTPS host that Apple accepts, so web and Android go through one. iOS uses the App ID of the signed build instead, so it needs no tunnel, no Services ID and no redirect URI.
+You can exercise the example with sample replies before you register anything with Apple. To sign in with a real Apple Account, web and Android need a Services ID and an HTTPS Return URL. Apple rejects `localhost` and IP addresses, so the steps below use a tunnel. iOS uses the App ID of the signed build and needs no tunnel.
+
+## Try the local accounts first
+
+From the repository root, install both sets of dependencies and build the library. Leave ports `43180`, `43181` and `9099` free.
+
+```bash
+npm ci --ignore-scripts
+npm ci --ignore-scripts --prefix example
+npm run build
+npx @e2e-dev/web install chromium
+npm run test:e2e:example
+npm run test:providers
+```
+
+Chromium submits sample forms to the example’s callback. The first reply contains a profile. When the same user comes back without a profile, the app reads the ID and email from the sample token. The tests also cancel a request and reload the page to check that a result reaches the app only once.
+
+The provider tests install the packed library and run two sign-ins with the same local Firebase Auth user. They also exercise the Supabase client with simulated HTTP replies. Neither test opens Apple’s sign-in page. To check your own Apple identifiers and Return URL, continue with the device or browser steps below.
 
 ## What you need
 

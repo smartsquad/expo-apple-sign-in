@@ -1,643 +1,371 @@
+import * as fc from 'fast-check'
 import { Platform } from 'react-native'
 
-import {
-  AppleAuth,
-  claimWebRedirectReplay,
-  peekCurrentCredential,
-  subscribeToConfig,
-} from '../apple-auth'
-import { EAppleAuthErrorCode } from '../errors'
+import { AppleAuth, getAuthSnapshot, subscribeToAuth } from '../apple-auth'
+import { EAppleAuthErrorCode as ECode } from '../errors'
 import { getNativeAppleModule } from '../native-module'
 import { sha256Hex } from '../nonce'
-import type {
-  TAppleAuthResponse,
-  TExpoAppleSignInNativeModule,
-  TNativeSignInResult,
-} from '../types'
-import { consumeWebRedirectResult, isWebAppleAvailable, webSignIn } from '../web/apple-js'
+import type { TAppleAuthConfig, TExpoAppleSignInNativeModule } from '../types'
+import { isWebAppleAvailable, webSignIn } from '../web/apple-js'
+import { scopes, service, stubGlobal, text } from './mocks/runtime'
 
-jest.mock('../native-module', () => ({
-  getNativeAppleModule: jest.fn(),
-}))
+jest.mock('../native-module')
+jest.mock('../web/apple-js')
 
-jest.mock('../web/apple-js', () => ({
-  consumeWebRedirectResult: jest.fn(),
-  isWebAppleAvailable: jest.fn(),
-  webSignIn: jest.fn(),
-}))
-
-const getNative = getNativeAppleModule as jest.MockedFunction<typeof getNativeAppleModule>
-const webAvailable = isWebAppleAvailable as jest.MockedFunction<typeof isWebAppleAvailable>
-const consumeRedirect = consumeWebRedirectResult as jest.MockedFunction<
-  typeof consumeWebRedirectResult
->
-const webSign = webSignIn as jest.MockedFunction<typeof webSignIn>
-
-const nativeResult: TNativeSignInResult = {
-  identityToken: 'native.jwt.token',
-  authorizationCode: 'code',
-  user: 'user-1',
-  email: 'ada@example.com',
-  givenName: 'Ada',
-  familyName: 'Lovelace',
-  state: 'state-1',
-  realUserStatus: 'likelyReal',
+const getNative = jest.mocked(getNativeAppleModule)
+const available = jest.mocked(isWebAppleAvailable)
+const web = jest.mocked(webSignIn)
+const native = {
+  isAvailable: jest.fn(),
+  signIn: jest.fn(),
+  getCredentialState: jest.fn(),
+  addListener: jest.fn(),
+} satisfies TExpoAppleSignInNativeModule
+const result = { identityToken: 'token', user: 'user', email: 'test@example.com' }
+const defaults: TAppleAuthConfig = {
+  clientId: '',
+  redirectUri: '',
+  scopes: ['name', 'email'],
+  webMode: 'popup',
 }
-
-function nativeModule(
-  overrides: Partial<TExpoAppleSignInNativeModule> = {}
-): TExpoAppleSignInNativeModule {
-  return {
-    isAvailable: () => true,
-    signIn: jest.fn().mockResolvedValue(nativeResult),
-    getCredentialState: jest.fn().mockResolvedValue('authorized'),
-    ...overrides,
-  }
-}
-
-async function resetAuth(): Promise<void> {
-  AppleAuth.configure({
-    clientId: '',
-    redirectUri: '',
-    scopes: ['name', 'email'],
-  })
-  await AppleAuth.signOut()
-}
+const patch = fc.record(
+  {
+    clientId: fc.option(text, { nil: undefined }),
+    redirectUri: fc.option(text, { nil: undefined }),
+    scopes: fc.option(scopes, { nil: undefined }),
+    webMode: fc.option(fc.constantFrom('popup', 'redirect', 'auto'), { nil: undefined }),
+  },
+  { requiredKeys: [] }
+)
 
 beforeEach(async () => {
+  jest.resetAllMocks()
   Platform.OS = 'ios'
-  getNative.mockReset()
-  webAvailable.mockReset()
-  webSign.mockReset()
-  consumeRedirect.mockReset()
-  webAvailable.mockReturnValue(true)
-  await resetAuth()
+  getNative.mockReturnValue(native)
+  native.isAvailable.mockReturnValue(true)
+  native.signIn.mockResolvedValue(result)
+  available.mockReturnValue(true)
+  web.mockResolvedValue(result)
+  AppleAuth.configure(defaults)
+  await AppleAuth.signOut()
 })
 
-describe('AppleAuth.configure', () => {
-  it('is always configured on iOS', () => {
-    Platform.OS = 'ios'
-    expect(AppleAuth.isConfigured()).toBe(true)
-  })
-
-  it('requires clientId and redirectUri on Android and web', () => {
-    Platform.OS = 'android'
-    expect(AppleAuth.isConfigured()).toBe(false)
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
+it('keeps the last defined value of each option and notifies once until unsubscribe', async () => {
+  await fc.assert(
+    fc.property(fc.array(patch, { minLength: 1 }), (updates) => {
+      AppleAuth.configure(defaults)
+      const notify = jest.fn()
+      const unsubscribe = subscribeToAuth(notify)
+      const expected = { ...defaults }
+      try {
+        for (const update of updates) {
+          AppleAuth.configure(update)
+          for (const [key, value] of Object.entries(update)) {
+            if (value !== undefined) {
+              Object.assign(expected, { [key]: value })
+            }
+          }
+          expect(AppleAuth.getConfig()).toEqual(expected)
+          for (const os of ['ios', 'android', 'web'] as const) {
+            Platform.OS = os
+            expect(AppleAuth.isConfigured()).toBe(
+              os === 'ios' || !!(expected.clientId && expected.redirectUri)
+            )
+          }
+        }
+      } finally {
+        unsubscribe()
+      }
+      AppleAuth.configure({})
+      expect(notify).toHaveBeenCalledTimes(updates.length)
     })
-    expect(AppleAuth.isConfigured()).toBe(true)
-    expect(AppleAuth.getConfig()).toEqual({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-      scopes: ['name', 'email'],
-    })
-
-    Platform.OS = 'web'
-    expect(AppleAuth.isConfigured()).toBe(true)
-  })
-
-  it('keeps stored values when a field is undefined', () => {
-    AppleAuth.configure({
-      clientId: 'com.example.app.web',
-      redirectUri: 'https://app.example.com/callback',
-    })
-    AppleAuth.configure({ clientId: undefined, redirectUri: undefined, scopes: ['email'] })
-    expect(AppleAuth.getConfig()).toEqual({
-      clientId: 'com.example.app.web',
-      redirectUri: 'https://app.example.com/callback',
-      scopes: ['email'],
-    })
-  })
+  )
 })
 
-describe('subscribeToConfig', () => {
-  it('runs the listener once per configure call until it unsubscribes', () => {
-    const listener = jest.fn()
-    const unsubscribe = subscribeToConfig(listener)
-
-    AppleAuth.configure({ clientId: 'com.example.app.service' })
-    expect(listener).toHaveBeenCalledTimes(1)
-
-    AppleAuth.configure({ redirectUri: 'https://app.example.com/callback' })
-    expect(listener).toHaveBeenCalledTimes(2)
-
-    unsubscribe()
-    AppleAuth.configure({ scopes: ['email'] })
-    expect(listener).toHaveBeenCalledTimes(2)
-  })
+it('keeps the same React snapshot when only scopes change and detaches listeners', () => {
+  const before = getAuthSnapshot()
+  const listener = jest.fn()
+  const remove = subscribeToAuth(listener)
+  AppleAuth.configure({ scopes: [] })
+  expect(getAuthSnapshot()).toBe(before)
+  remove()
+  AppleAuth.configure({ scopes: ['name'] })
+  expect(listener).toHaveBeenCalledTimes(1)
 })
 
-describe('AppleAuth.request iOS', () => {
-  it('hashes the nonce and returns the raw value', async () => {
-    const native = nativeModule()
-    getNative.mockReturnValue(native)
-    Platform.OS = 'ios'
-
-    const response = await AppleAuth.request({ nonce: 'raw-nonce', state: 'opaque' })
-
-    expect(response.type).toBe('success')
-    if (response.type === 'success') {
-      expect(response.data.nonce).toBe('raw-nonce')
-      expect(response.data.identityToken).toBe('native.jwt.token')
-    }
-    expect(native.signIn).toHaveBeenCalledWith({
-      nonce: sha256Hex('raw-nonce'),
-      state: 'opaque',
-      scopes: ['name', 'email'],
-      clientId: '',
-      redirectUri: '',
+it('isolates configured scopes from both input and output arrays', async () => {
+  await fc.assert(
+    fc.property(scopes, (values) => {
+      const input = [...values]
+      AppleAuth.configure({ scopes: input })
+      input.push('name')
+      AppleAuth.getConfig().scopes?.push('email')
+      expect(AppleAuth.getConfig().scopes).toEqual(values)
     })
-  })
+  )
+})
 
-  it('does not require Services ID configuration', async () => {
-    getNative.mockReturnValue(nativeModule())
-    Platform.OS = 'ios'
-    const response = await AppleAuth.request()
-    expect(response.type).toBe('success')
-  })
-
-  it('passes the iOS-only name fields to credential.user', async () => {
-    getNative.mockReturnValue(
-      nativeModule({
-        signIn: jest.fn().mockResolvedValue({
-          ...nativeResult,
-          middleName: 'Byron',
-          namePrefix: 'Dr.',
-          nameSuffix: 'Jr.',
-          nickname: 'Ace',
-        }),
-      })
+it.each(['ios', 'android', 'web'] as const)(
+  'routes %s with one configuration snapshot and the raw nonce on the result',
+  async (os) => {
+    Platform.OS = os
+    await fc.assert(
+      fc.asyncProperty(
+        text,
+        text,
+        scopes,
+        fc.option(scopes, { nil: undefined }),
+        fc.constantFrom('auto', 'redirect', 'popup'),
+        async (nonce, state, configured, override, webMode) => {
+          jest.clearAllMocks()
+          const config = os === 'ios' ? { clientId: '', redirectUri: '' } : service
+          AppleAuth.configure({ ...config, scopes: configured, webMode })
+          const requested = override?.slice()
+          const request = AppleAuth.request({ nonce, state, scopes: requested })
+          requested?.push('name')
+          AppleAuth.configure({ clientId: 'another.client', scopes: [] })
+          const response = await request
+          expect(response).toMatchObject({
+            type: 'success',
+            data: { nonce, identityToken: result.identityToken },
+          })
+          expect(AppleAuth.getCurrentCredential()).toBe(
+            response.type === 'success' && response.data
+          )
+          const params = {
+            ...config,
+            nonce: sha256Hex(nonce),
+            state,
+            scopes: override ?? configured,
+          }
+          if (os === 'web') {
+            expect(web).toHaveBeenCalledWith({ ...params, mode: webMode, rawNonce: nonce })
+            expect(getNative).not.toHaveBeenCalled()
+          } else {
+            expect(native.signIn).toHaveBeenCalledWith(params)
+            expect(getNative).toHaveBeenCalledTimes(1)
+            expect(web).not.toHaveBeenCalled()
+          }
+        }
+      )
     )
-
-    const credential = await AppleAuth.signIn()
-
-    expect(credential.user).toEqual({
-      id: 'user-1',
-      email: 'ada@example.com',
-      givenName: 'Ada',
-      familyName: 'Lovelace',
-      middleName: 'Byron',
-      namePrefix: 'Dr.',
-      nameSuffix: 'Jr.',
-      nickname: 'Ace',
-    })
-  })
-
-  it('sets the iOS-only name fields to null when the native result omits them', async () => {
-    getNative.mockReturnValue(nativeModule())
-
-    const credential = await AppleAuth.signIn()
-
-    expect(credential.user).toMatchObject({
-      middleName: null,
-      namePrefix: null,
-      nameSuffix: null,
-      nickname: null,
-    })
-  })
-
-  it('returns cancelled when the native module uses ERR_REQUEST_CANCELED', async () => {
-    getNative.mockReturnValue(
-      nativeModule({
-        signIn: jest.fn().mockRejectedValue({
-          code: EAppleAuthErrorCode.Canceled,
-          message: 'canceled',
-        }),
-      })
-    )
-
-    const response = await AppleAuth.request()
-    expect(response).toEqual({ type: 'cancelled' })
-  })
-
-  it('signIn throws the cancel code Clerk already handles', async () => {
-    getNative.mockReturnValue(
-      nativeModule({
-        signIn: jest.fn().mockRejectedValue({ code: '1001', message: 'canceled' }),
-      })
-    )
-
-    try {
-      await AppleAuth.signIn()
-      throw new Error('expected signIn to throw')
-    } catch (error) {
-      expect(error).toMatchObject({ code: EAppleAuthErrorCode.Canceled })
-    }
-  })
-
-  it('returns ERR_NOT_AVAILABLE when the native module is missing', async () => {
-    getNative.mockReturnValue(null)
-    const response = await AppleAuth.request()
-    expect(response).toMatchObject({
-      type: 'error',
-      code: EAppleAuthErrorCode.NotAvailable,
-    })
-    if (response.type === 'error') {
-      expect(response.message).toMatch(/native module is not linked/i)
-      expect(response.message).toMatch(/rebuild/i)
-    }
-  })
-
-  it('returns the native rejection as cause', async () => {
-    const native = Object.assign(
-      new Error('A Sign in with Apple request is already in progress.'),
-      { code: EAppleAuthErrorCode.Failed }
-    )
-    getNative.mockReturnValue(nativeModule({ signIn: jest.fn().mockRejectedValue(native) }))
-
-    const response = await AppleAuth.request()
-    expect(response).toMatchObject({
-      type: 'error',
-      code: EAppleAuthErrorCode.Failed,
-      message: 'A Sign in with Apple request is already in progress.',
-    })
-    if (response.type === 'error') {
-      expect(response.cause).toBe(native)
-    }
-  })
-})
-
-describe('AppleAuth.request Android', () => {
-  it('rejects with ERR_NOT_CONFIGURED without a Services ID', async () => {
-    Platform.OS = 'android'
-    getNative.mockReturnValue(nativeModule())
-    const response = await AppleAuth.request()
-    expect(response).toMatchObject({
-      type: 'error',
-      code: EAppleAuthErrorCode.NotConfigured,
-    })
-    expect(getNative).not.toHaveBeenCalled()
-  })
-
-  it('routes through the native module after configure', async () => {
-    Platform.OS = 'android'
-    const native = nativeModule()
-    getNative.mockReturnValue(native)
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-    })
-
-    const response = await AppleAuth.request({ nonce: 'android-nonce' })
-    expect(response.type).toBe('success')
-    expect(webSign).not.toHaveBeenCalled()
-    expect(native.signIn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        nonce: sha256Hex('android-nonce'),
-        clientId: 'com.example.app.service',
-        redirectUri: 'https://app.example.com/callback',
-      })
-    )
-  })
-})
-
-describe('AppleAuth.request web', () => {
-  it('requires configure and uses the Apple JS adapter', async () => {
-    Platform.OS = 'web'
-    const response = await AppleAuth.request()
-    expect(response).toMatchObject({
-      type: 'error',
-      code: EAppleAuthErrorCode.NotConfigured,
-    })
-    expect(webSign).not.toHaveBeenCalled()
-
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-    })
-    webSign.mockResolvedValue(nativeResult)
-
-    const success = await AppleAuth.request({ nonce: 'web-nonce', state: 'web-state' })
-    expect(success.type).toBe('success')
-    expect(webSign).toHaveBeenCalledWith({
-      nonce: sha256Hex('web-nonce'),
-      state: 'web-state',
-      scopes: ['name', 'email'],
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-      rawNonce: 'web-nonce',
-      mode: 'popup',
-    })
-    expect(getNative).not.toHaveBeenCalled()
-  })
-
-  it('passes the configured webMode to the web adapter', async () => {
-    Platform.OS = 'web'
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-      webMode: 'redirect',
-    })
-    webSign.mockResolvedValue(nativeResult)
-
-    await AppleAuth.request()
-
-    expect(webSign).toHaveBeenCalledWith(expect.objectContaining({ mode: 'redirect' }))
-    AppleAuth.configure({ webMode: 'popup' })
-  })
-
-  it('returns cancelled when Apple JS reports a popup close', async () => {
-    Platform.OS = 'web'
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-    })
-    webSign.mockRejectedValue({
-      code: EAppleAuthErrorCode.Canceled,
-      message: 'The user canceled Apple sign-in.',
-    })
-
-    await expect(AppleAuth.request()).resolves.toEqual({ type: 'cancelled' })
-  })
-
-  it('signIn rethrows the Apple JS error as cause', async () => {
-    Platform.OS = 'web'
-    AppleAuth.configure({
-      clientId: 'com.example.app.service',
-      redirectUri: 'https://app.example.com/callback',
-    })
-    const appleJsError = Object.assign(new Error('Apple JS reported popup_blocked_by_browser.'), {
-      code: EAppleAuthErrorCode.Failed,
-    })
-    webSign.mockRejectedValue(appleJsError)
-
-    const response = await AppleAuth.request()
-    expect(response).toMatchObject({ type: 'error', code: EAppleAuthErrorCode.Failed })
-    if (response.type === 'error') {
-      expect(response.cause).toBe(appleJsError)
-    }
-
-    await expect(AppleAuth.signIn()).rejects.toMatchObject({
-      name: 'AppleAuthError',
-      code: EAppleAuthErrorCode.Failed,
-      message: 'Apple JS reported popup_blocked_by_browser.',
-      cause: appleJsError,
-    })
-  })
-})
-
-describe('AppleAuth.isAvailable', () => {
-  it('uses Apple JS on web and the native module on iOS and Android', async () => {
-    Platform.OS = 'web'
-    webAvailable.mockReturnValue(true)
-    await expect(AppleAuth.isAvailable()).resolves.toBe(true)
-    expect(getNative).not.toHaveBeenCalled()
-
-    Platform.OS = 'ios'
-    getNative.mockReturnValue(null)
-    await expect(AppleAuth.isAvailable()).resolves.toBe(false)
-
-    getNative.mockReturnValue(
-      nativeModule({
-        isAvailable: () => {
-          throw new Error('missing')
-        },
-      })
-    )
-    await expect(AppleAuth.isAvailable()).resolves.toBe(false)
-
-    getNative.mockReturnValue(nativeModule())
-    await expect(AppleAuth.isAvailable()).resolves.toBe(true)
-  })
-})
-
-describe('AppleAuth.getCredentialState', () => {
-  it('maps iOS native states including numeric codes', async () => {
-    Platform.OS = 'ios'
-    const getCredentialState = jest
-      .fn()
-      .mockResolvedValueOnce('revoked')
-      .mockResolvedValueOnce('1')
-      .mockResolvedValueOnce('2')
-      .mockResolvedValueOnce('3')
-      .mockResolvedValueOnce('other')
-    getNative.mockReturnValue(nativeModule({ getCredentialState }))
-
-    await expect(AppleAuth.getCredentialState('u')).resolves.toBe('revoked')
-    await expect(AppleAuth.getCredentialState('u')).resolves.toBe('authorized')
-    await expect(AppleAuth.getCredentialState('u')).resolves.toBe('notFound')
-    await expect(AppleAuth.getCredentialState('u')).resolves.toBe('transferred')
-    await expect(AppleAuth.getCredentialState('u')).resolves.toBe('unknown')
-  })
-
-  it('returns unknown on Android and web', async () => {
-    Platform.OS = 'ios'
-    const native = nativeModule()
-    getNative.mockReturnValue(native)
-    await AppleAuth.signIn({ nonce: 'n' })
-    expect(AppleAuth.getCurrentCredential()?.user.id).toBe('user-1')
-
-    Platform.OS = 'android'
-    await expect(AppleAuth.getCredentialState('user-1')).resolves.toBe('unknown')
-    await expect(AppleAuth.getCredentialState('other')).resolves.toBe('unknown')
-
-    Platform.OS = 'web'
-    await expect(AppleAuth.getCredentialState('user-1')).resolves.toBe('unknown')
-    await expect(AppleAuth.getCredentialState('other')).resolves.toBe('unknown')
-
     await AppleAuth.signOut()
     expect(AppleAuth.getCurrentCredential()).toBeNull()
-    await expect(AppleAuth.getCredentialState('user-1')).resolves.toBe('unknown')
-
-    Platform.OS = 'android'
-    await expect(AppleAuth.getCredentialState('user-1')).resolves.toBe('unknown')
-    expect(native.getCredentialState).not.toHaveBeenCalled()
-  })
-})
-
-describe('AppleAuth.addRevokeListener', () => {
-  it('subscribes to credentialRevoked through the iOS native module', () => {
-    Platform.OS = 'ios'
-    const remove = jest.fn()
-    const addListener = jest.fn(() => ({ remove }))
-    getNative.mockReturnValue(nativeModule({ addListener }))
-    const listener = jest.fn()
-
-    const subscription = AppleAuth.addRevokeListener(listener)
-
-    expect(addListener).toHaveBeenCalledWith('credentialRevoked', listener)
-    expect(subscription).toBe(addListener.mock.results[0].value)
-    subscription.remove()
-    expect(remove).toHaveBeenCalledTimes(1)
-  })
-
-  it('returns a no-op subscription on Android even when addListener exists', () => {
-    Platform.OS = 'android'
-    const addListener = jest.fn()
-    getNative.mockReturnValue(nativeModule({ addListener }))
-
-    const subscription = AppleAuth.addRevokeListener(jest.fn())
-
-    expect(addListener).not.toHaveBeenCalled()
-    expect(() => subscription.remove()).not.toThrow()
-  })
-
-  it('returns a no-op subscription when the native module has no addListener', () => {
-    Platform.OS = 'ios'
-    getNative.mockReturnValue(nativeModule())
-
-    const subscription = AppleAuth.addRevokeListener(jest.fn())
-
-    expect(() => subscription.remove()).not.toThrow()
-  })
-
-  it('returns a no-op subscription on web without a native module', () => {
-    Platform.OS = 'web'
-    getNative.mockReturnValue(null)
-
-    const subscription = AppleAuth.addRevokeListener(jest.fn())
-
-    expect(() => subscription.remove()).not.toThrow()
-  })
-})
-
-describe('web redirect result', () => {
-  const ESuccess: TAppleAuthResponse = {
-    type: 'success',
-    data: {
-      identityToken: 'redirect.jwt.token',
-      authorizationCode: 'code',
-      nonce: 'raw-nonce',
-      state: 'state-1',
-      user: {
-        id: 'user-1',
-        email: 'ada@example.com',
-        givenName: 'Ada',
-        familyName: 'Lovelace',
-        middleName: null,
-        namePrefix: null,
-        nameSuffix: null,
-        nickname: null,
-      },
-      realUserStatus: 'unknown',
-    },
   }
+)
 
-  function freshAppleAuth(platform = 'web'): {
-    auth: typeof AppleAuth
-    claim: typeof claimWebRedirectReplay
-    peek: typeof peekCurrentCredential
-    consume: jest.Mock
-    web: jest.Mock
-  } {
-    let loaded: ReturnType<typeof require> | undefined
-    jest.isolateModules(() => {
-      loaded = {
-        mod: require('../apple-auth'),
-        appleJs: require('../web/apple-js'),
-        rn: require('react-native'),
-      }
-    })
-    const { mod, appleJs, rn } = loaded as {
-      mod: typeof import('../apple-auth')
-      appleJs: {
-        consumeWebRedirectResult: jest.Mock
-        webSignIn: jest.Mock
-        isWebAppleAvailable: jest.Mock
-      }
-      rn: { Platform: { OS: string } }
+it.each(['android', 'web'] as const)(
+  'rejects incomplete %s settings before consulting a provider',
+  async (os) => {
+    Platform.OS = os
+    for (const unset of [{ clientId: '' }, { redirectUri: '' }, defaults]) {
+      AppleAuth.configure({ ...service, ...unset })
+      await expect(AppleAuth.request()).resolves.toStrictEqual({
+        type: 'error',
+        code: ECode.NotConfigured,
+        message: expect.stringContaining('required on ' + os),
+        cause: undefined,
+      })
     }
-    rn.Platform.OS = platform
-    appleJs.isWebAppleAvailable.mockReturnValue(true)
-
-    return {
-      auth: mod.AppleAuth,
-      claim: mod.claimWebRedirectReplay,
-      peek: mod.peekCurrentCredential,
-      consume: appleJs.consumeWebRedirectResult,
-      web: appleJs.webSignIn,
-    }
-  }
-
-  afterEach(() => {
-    delete (globalThis as { sessionStorage?: unknown }).sessionStorage
-  })
-
-  it('returns the stored result once from request before config checks', async () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, consume, web } = freshAppleAuth()
-    consume.mockReturnValue(ESuccess)
-
-    await expect(auth.request()).resolves.toBe(ESuccess)
-
-    const next = await auth.request()
-    expect(next).toMatchObject({ type: 'error', code: EAppleAuthErrorCode.NotConfigured })
+    expect(getNative).not.toHaveBeenCalled()
     expect(web).not.toHaveBeenCalled()
-    expect(consume).toHaveBeenCalledTimes(1)
-  })
+  }
+)
 
-  it('returns a stored error response from signIn', async () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, consume } = freshAppleAuth()
-    consume.mockReturnValue({ type: 'error', code: EAppleAuthErrorCode.Failed, message: 'boom' })
-
-    await expect(auth.signIn()).rejects.toMatchObject({
-      code: EAppleAuthErrorCode.Failed,
-      message: 'boom',
+it.each(['ios', 'android'] as const)(
+  'explains how to restore the missing %s module',
+  async (os) => {
+    Platform.OS = os
+    AppleAuth.configure(service)
+    getNative.mockReturnValue(null)
+    await expect(AppleAuth.isAvailable()).resolves.toBe(false)
+    await expect(AppleAuth.request()).resolves.toStrictEqual({
+      type: 'error',
+      code: ECode.NotAvailable,
+      message: expect.stringMatching(/native module is not linked.*rebuild/i),
+      cause: undefined,
     })
+  }
+)
+
+it('reports unavailable if native availability throws, and never asks native on web', async () => {
+  native.isAvailable.mockImplementation(() => {
+    throw new Error('missing')
   })
-
-  it('exposes the redirected credential through getCurrentCredential', () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, consume } = freshAppleAuth()
-    consume.mockReturnValue(ESuccess)
-
-    expect(auth.getCurrentCredential()).toBe(ESuccess.type === 'success' ? ESuccess.data : null)
+  await expect(AppleAuth.isAvailable()).resolves.toBe(false)
+  await expect(AppleAuth.request()).resolves.toMatchObject({
+    code: ECode.NotAvailable,
+    message: expect.stringContaining('not available'),
   })
+  expect(native.signIn).not.toHaveBeenCalled()
+  Platform.OS = 'web'
+  getNative.mockClear()
+  await expect(AppleAuth.isAvailable()).resolves.toBe(true)
+  expect(getNative).not.toHaveBeenCalled()
+})
 
-  it('peeks the credential without loading the redirect result', () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, peek, consume } = freshAppleAuth()
-    consume.mockReturnValue(ESuccess)
+it.each(['ios', 'android', 'web'] as const)(
+  'preserves non-cancellation causes for both %s APIs',
+  async (os) => {
+    Platform.OS = os
+    AppleAuth.configure(service)
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom(ECode.Failed, ECode.InvalidResponse, ECode.Unknown),
+        text,
+        async (code, suffix) => {
+          const message = 'Request failed ' + suffix.replace(/cancel/gi, '')
+          const cause = Object.assign(new Error(message), { code })
+          const provider = os === 'web' ? web : native.signIn
+          provider.mockRejectedValue(cause)
+          const response = await AppleAuth.request()
+          expect(response).toMatchObject({ type: 'error', code, message })
+          expect(response.type === 'error' && response.cause).toBe(cause)
+          const thrown = await AppleAuth.signIn().catch((error) => error)
+          expect(thrown).toMatchObject({ name: 'AppleAuthError', code, message })
+          expect(thrown.cause).toBe(cause)
+        }
+      )
+    )
+  }
+)
 
-    expect(peek()).toBeNull()
-    expect(consume).not.toHaveBeenCalled()
-    expect(auth.getCurrentCredential()).toBe(ESuccess.type === 'success' ? ESuccess.data : null)
-    expect(peek()).toBe(ESuccess.type === 'success' ? ESuccess.data : null)
+it.each(['ios', 'android'] as const)(
+  'reports incomplete %s replies without replacing the last good credential',
+  async (os) => {
+    Platform.OS = os
+    AppleAuth.configure(service)
+    const previous = await AppleAuth.signIn()
+    for (const reply of [null, undefined, {}, { identityToken: 0 }, { identityToken: '  ' }]) {
+      native.signIn.mockResolvedValue(reply)
+      await expect(AppleAuth.request()).resolves.toMatchObject({
+        type: 'error',
+        code: ECode.MissingIdentityToken,
+      })
+      await expect(AppleAuth.signIn()).rejects.toMatchObject({ code: ECode.MissingIdentityToken })
+      expect(AppleAuth.getCurrentCredential()).toBe(previous)
+    }
+  }
+)
+
+it.each([ECode.Canceled, 'ERR_CANCELED', 1001, '1001'])(
+  'maps %s to both cancellation forms without losing the previous credential',
+  async (code) => {
+    const previous = await AppleAuth.signIn()
+    native.signIn.mockRejectedValue({ code })
+    await expect(AppleAuth.request()).resolves.toEqual({ type: 'cancelled' })
+    await expect(AppleAuth.signIn()).rejects.toMatchObject({
+      code: ECode.Canceled,
+      message: expect.stringMatching(/cancel/i),
+    })
+    expect(AppleAuth.getCurrentCredential()).toBe(previous)
+  }
+)
+
+it('accepts exactly the iOS credential state names and their numeric strings', async () => {
+  const states = ['revoked', 'authorized', 'notFound', 'transferred']
+  for (const [index, state] of states.entries()) {
+    for (const value of [String(index), state]) {
+      native.getCredentialState.mockReturnValue(value)
+      await expect(AppleAuth.getCredentialState('id')).resolves.toBe(state)
+    }
+  }
+  await fc.assert(
+    fc.asyncProperty(
+      text.filter((value) => !states.includes(value) && !/^[0-3]$/.test(value)),
+      async (value) => {
+        native.getCredentialState.mockReturnValue(value)
+        await expect(AppleAuth.getCredentialState('id')).resolves.toBe('unknown')
+      }
+    ),
+    { examples: [['01'], ['4'], [''], ['toString']] }
+  )
+})
+
+it('subscribes only to the iOS revocation event and tolerates older native modules', () => {
+  const subscription = { remove: jest.fn() }
+  const listener = jest.fn()
+  native.addListener.mockReturnValue(subscription)
+  expect(AppleAuth.addRevokeListener(listener)).toBe(subscription)
+  expect(native.addListener).toHaveBeenCalledWith('credentialRevoked', listener)
+  for (const addListener of [undefined, null, false]) {
+    getNative.mockReturnValue(Object.assign({ ...native }, { addListener }))
+    AppleAuth.addRevokeListener(listener).remove()
+  }
+})
+
+it.each(['android', 'web'] as const)(
+  'never consults the native %s listener or infers an account state from memory',
+  async (os) => {
+    Platform.OS = os
+    AppleAuth.configure(service)
+    await AppleAuth.signIn()
+    getNative.mockClear()
+    await fc.assert(
+      fc.asyncProperty(text, fc.boolean(), async (user, clear) => {
+        if (clear) {
+          await AppleAuth.signOut()
+        }
+        AppleAuth.addRevokeListener(jest.fn()).remove()
+        await expect(AppleAuth.getCredentialState(user)).resolves.toBe('unknown')
+      }),
+      { examples: [['user', false]] }
+    )
+    expect(getNative).not.toHaveBeenCalled()
+    expect(native.addListener).not.toHaveBeenCalled()
+    expect(native.getCredentialState).not.toHaveBeenCalled()
+  }
+)
+
+it('uses disjoint random bytes for defaults and never generates a supplied option', async () => {
+  const draw = jest.fn((out: Uint8Array) => {
+    out.forEach((_, index) => {
+      out[index] = index
+    })
+
+    return out
   })
+  stubGlobal('crypto', { getRandomValues: draw })
+  for (const nonce of ['given', undefined]) {
+    for (const state of ['opaque', undefined]) {
+      draw.mockClear()
+      const result = await AppleAuth.signIn({ nonce, state })
+      const bytes = (nonce ? 0 : 32) + (state ? 0 : 16)
+      expect(draw).toHaveBeenCalledTimes(bytes ? 1 : 0)
+      const source = Buffer.from(Array.from({ length: bytes }, (_, i) => i)).toString('hex')
+      expect(draw.mock.calls[0]?.[0]?.length ?? 0).toBe(bytes)
+      expect(result.nonce).toBe(nonce ?? source.slice(0, 64))
+      expect(native.signIn).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          nonce: sha256Hex(result.nonce),
+          state: state ?? source.slice(-32),
+        })
+      )
+    }
+  }
+})
 
-  it('reports and claims the replay once', () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, claim, consume } = freshAppleAuth()
-    consume.mockReturnValue(ESuccess)
+it('preserves opaque native rejections even when individual error fields cannot be read', async () => {
+  for (const key of ['code', 'message', 'name']) {
+    const cause = Object.defineProperty({}, key, {
+      get() {
+        throw new Error('missing bridge property')
+      },
+    })
+    native.signIn.mockRejectedValue(cause)
+    const result = await AppleAuth.request()
+    expect(result).toMatchObject({ type: 'error', code: ECode.Unknown })
+    expect(result.type === 'error' && result.cause).toBe(cause)
+  }
+})
 
-    expect(auth.hasWebRedirectResult()).toBe(true)
-    expect(claim()).toBe(true)
-    expect(auth.hasWebRedirectResult()).toBe(false)
-    expect(claim()).toBe(false)
-  })
-
-  it('reports no result when none is stored', () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, claim, consume } = freshAppleAuth()
-    consume.mockReturnValue(null)
-
-    expect(auth.hasWebRedirectResult()).toBe(false)
-    expect(claim()).toBe(false)
-  })
-
-  it('loads nothing when the platform is not web', () => {
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    const { auth, claim, consume } = freshAppleAuth('ios')
-    consume.mockReturnValue(ESuccess)
-
-    expect(auth.hasWebRedirectResult()).toBe(false)
-    expect(claim()).toBe(false)
-    expect(auth.getCurrentCredential()).toBeNull()
-    expect(consume).not.toHaveBeenCalled()
-  })
-
-  it('does not mark the result loaded while sessionStorage is undefined', () => {
-    const { auth, consume } = freshAppleAuth()
-    consume.mockReturnValue(ESuccess)
-
-    expect(auth.hasWebRedirectResult()).toBe(false)
-    expect(consume).not.toHaveBeenCalled()
-
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {}
-    expect(auth.hasWebRedirectResult()).toBe(true)
-    expect(consume).toHaveBeenCalledTimes(1)
-  })
+it('clears the current credential without cancelling an already running request', async () => {
+  const pending = Promise.withResolvers<typeof result>()
+  native.signIn.mockReturnValueOnce(pending.promise)
+  const first = AppleAuth.signIn()
+  await AppleAuth.signOut()
+  expect(AppleAuth.getCurrentCredential()).toBeNull()
+  pending.resolve(result)
+  const completed = await first
+  expect(AppleAuth.getCurrentCredential()).toBe(completed)
 })

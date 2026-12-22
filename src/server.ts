@@ -9,6 +9,8 @@ export const EWebRedirectStorage = {
   result: 'expo-apple-sign-in.web-result',
 } as const
 
+const EResultKey = JSON.stringify(EWebRedirectStorage.result)
+const EPendingKey = JSON.stringify(EWebRedirectStorage.pending)
 const EPostedFields = ['id_token', 'code', 'state', 'user', 'error'] as const
 
 // MARK: - Bridge document
@@ -35,8 +37,6 @@ export function webRedirectBridgeDocument(formBody: string): string {
     }
   }
   const json = escapeJsonForHtml(JSON.stringify(posted))
-  const resultKey = JSON.stringify(EWebRedirectStorage.result)
-  const pendingKey = JSON.stringify(EWebRedirectStorage.pending)
 
   return `<!doctype html>
 <html>
@@ -50,16 +50,16 @@ export function webRedirectBridgeDocument(formBody: string): string {
 <script>
 (function () {
   try {
-    sessionStorage.setItem(${resultKey}, document.getElementById('expo-apple-sign-in-post').textContent);
+    sessionStorage.setItem(${EResultKey}, document.getElementById('expo-apple-sign-in-post').textContent);
   } catch (e) {}
   var returnTo = '/';
   try {
-    var pending = JSON.parse(sessionStorage.getItem(${pendingKey}));
+    var pending = JSON.parse(sessionStorage.getItem(${EPendingKey}));
     if (pending && typeof pending.returnTo === 'string') {
       returnTo = pending.returnTo;
     }
   } catch (e) {}
-  if (returnTo.charAt(0) !== '/' || returnTo.charAt(1) === '/' || returnTo.charAt(1) === '\\\\') {
+  if (!returnTo.startsWith('/') || /^\\/[\\/\\\\]/.test(returnTo) || /[\\t\\r\\n]/.test(returnTo)) {
     returnTo = '/';
   }
   location.replace(returnTo);
