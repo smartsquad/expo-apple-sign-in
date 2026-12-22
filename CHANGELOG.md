@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Moved the iOS release checks to GitHub’s Intel Mac runners after the Apple silicon queue timed out.
 - Cleared the example’s local credential when Apple revoked access on iOS.
 - Compiled JSX in the default JavaScript entry point so bundlers can read it without a custom loader.
 - Updated the SDK 58 and Android dependencies, switched popup sign-in to Apple’s CDN, and tested the provider guides and browser callbacks.
