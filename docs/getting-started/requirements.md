@@ -10,8 +10,8 @@ Use the React and React Native versions that Expo selects for SDK 58. These are 
 
 | Package | Version in `example/package.json` |
 | --- | --- |
-| `expo` | `~58.1.4` |
-| `expo-modules-core` | `~58.2.3` |
+| `expo` | `~58.1.5` |
+| `expo-modules-core` | `~58.2.4` |
 | `react` and `react-dom` | `19.3.0` |
 | `react-native` | `0.88.2` |
 | `react-native-web` | `~0.21.4` |

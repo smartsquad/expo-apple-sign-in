@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- Updated the Expo SDK 58, lint and documentation dependencies.
+
 ## [1.2.1] - 2026-12-22
 
 ### Added
