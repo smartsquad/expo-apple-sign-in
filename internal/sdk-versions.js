@@ -1,11 +1,23 @@
 const assert = require('node:assert/strict')
 
-// npm resolves eligible versions later. Don't silently skip a new major if only canaries exist.
-function sdkMatrix(versions) {
-  const majors = new Set(versions.map((version) => version.split('.')[0]))
-  assert(majors.has('59'), 'Missing Expo SDK 59 on the registry.')
+const sdkBase = (major) => major + '.0.0'
+const expoSpec = (major) => 'expo@^' + sdkBase(major) + '-0'
 
-  return majors.has('60') ? [59, 60] : [59]
+function sdkMatrix(versions) {
+  return [59, 60].filter((major) => {
+    const releases = versions.filter((version) => version.startsWith(major + '.'))
+    if (major === 60 && !releases.length) return false
+    assert(releases.length, 'Missing Expo SDK ' + major + ' on the registry.')
+
+    // npm only admits prereleases of the exact major.minor.patch named in the range.
+    const base = sdkBase(major)
+    assert(
+      releases.some((version) => !version.includes('-') || version.startsWith(base + '-')),
+      `No Expo SDK ${major} build matches ${expoSpec(major)}. npm accepts stable ${major}.x releases and prereleases of ${base}.`
+    )
+
+    return true
+  })
 }
 
 function appDependencies(names, expo, bundled, archive) {
@@ -20,4 +32,4 @@ function appDependencies(names, expo, bundled, archive) {
   return dependencies
 }
 
-module.exports = { sdkMatrix, appDependencies }
+module.exports = { sdkMatrix, expoSpec, appDependencies }

@@ -71,7 +71,9 @@ The library and example use Expo 58.1.5 and Expo Modules Core 58.2.4. On Decembe
 
 The first CI run failed on Node 22. The `glob` and `minimatch` overrides left out the major versions they installed, so npm 10 looked for older versions. Adding the installed versions to the override keys fixed the problem. Clean installs on Node 22 with npm 10.9.9 and Node 24 with npm 11.21.3 produced identical archives. Each contained 145 files and measured 92,622 bytes.
 
-All 199 Jest tests passed in shuffled order on Node 22, 24 and 26. The tests covered all 478 lines, 491 statements, 93 functions and 351 branches in the coverage report. Stryker tried 947 changes to the code. The tests caught 923, 11 timed out and 13 survived, for a mutation score of 98.63%. Z3 found no counterexample in the [ten models](./tests/invariants.smt2).
+All 200 Jest tests passed in shuffled order on Node 22, 24 and 26. The tests covered all 478 lines, 491 statements, 93 functions and 351 branches in the coverage report. Stryker tried 947 changes to the code. The tests caught 923, 11 timed out and 13 survived, for a mutation score of 98.63%. Z3 found no counterexample in the [ten models](./tests/invariants.smt2).
+
+The [SDK selection tests](./src/__tests__/sdk-compatibility.test.ts) simulate a registry that lists only patch and minor previews for an SDK. For example, npm rejects `60.0.1-canary.1` for the range `^60.0.0-0`. The check now reports the incompatible range before it tries to pack Expo. The selector and npm’s version matcher agreed on all 4,160 sample versions in a separate comparison.
 
 Fresh apps on Expo 58.1.5 and 59.0.7 installed the archive. Each passed six sign-in tests and six redirect tests in Chromium. The docs passed 12 more browser tests.
 

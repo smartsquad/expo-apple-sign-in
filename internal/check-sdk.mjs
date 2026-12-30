@@ -5,17 +5,16 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 import { createFixture, npm, pack } from './package-fixture.mjs'
-import { appDependencies, sdkMatrix } from './sdk-versions.js'
+import { appDependencies, expoSpec, sdkMatrix } from './sdk-versions.js'
 
 const [target, platform = 'export'] = process.argv.slice(2)
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'))
-const range = (major) => 'expo@^' + major + '.0.0-0'
 
 if (target === '--matrix') {
   const majors = sdkMatrix(JSON.parse(npm('.', 'view', 'expo', 'versions', '--json')))
   // Pin all runners to the same archive even if a new beta ships between jobs.
   const versions = majors.map((major) => {
-    const [expo] = JSON.parse(npm('.', 'pack', range(major), '--dry-run', '--json'))
+    const [expo] = JSON.parse(npm('.', 'pack', expoSpec(major), '--dry-run', '--json'))
 
     return expo.version
   })
@@ -42,7 +41,7 @@ function run(command, ...args) {
 }
 
 function install() {
-  const expo = pack(app, major === target ? range(major) : 'expo@' + target)
+  const expo = pack(app, major === target ? expoSpec(major) : 'expo@' + target)
   assert.equal(expo.version.split('.')[0], major)
   const bundled = JSON.parse(
     execFileSync('tar', ['-xOzf', expo.filename, 'package/bundledNativeModules.json'], { cwd: app })
