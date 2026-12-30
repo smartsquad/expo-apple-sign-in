@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Closed the Android sign-in screen when its caller canceled the request, including when the activity was still starting.
 - Updated the SDK 58 example and documented both Apple private relay email domains.
 - Patched dependencies used by the docs and test tools and added an audit of both lockfiles to CI.
+- Restored clean installs with npm 10 on Node 22.
 
 ## [1.2.1] - 2026-12-22
 

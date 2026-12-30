@@ -17,7 +17,9 @@ Run `npm run deps:check` to check both dependency trees against Expo SDK 58. To 
 
 You can also run **validate** from GitHub Actions with `refresh_dependencies` selected. The workflow tests the updates and saves a patch for review. It leaves the branch untouched.
 
-Keep `overrides` identical in both manifests. When npm follows the example's local link, it checks the library's development tools against the example's overrides. If an upstream package accepts a patched version, remove the corresponding override from both files and rerun `npm run deps:check`. CI checks both lockfiles for high and critical advisories.
+Keep `overrides` identical in both manifests. When npm follows the example's local link, it checks the library's development tools against the example's overrides. The Node 22 runners use npm 10. For `glob` and `minimatch`, include the installed major version in the override key too. Otherwise `npm ci` on those runners looks for older versions that the lockfile no longer contains.
+
+When an upstream package accepts a patched version, remove the corresponding override from both files and rerun `npm run deps:check`. CI checks both lockfiles for high and critical advisories.
 
 ## Test another Expo SDK
 

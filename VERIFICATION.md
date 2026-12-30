@@ -67,7 +67,9 @@ The [package check](./internal/verify-package.mjs) allows 15,500 bytes for the n
 
 ## Release 1.2.2
 
-The library and example use Expo 58.1.5 and Expo Modules Core 58.2.4. On December 30, 2026, `npm audit` found no advisories in either lockfile. Both projects passed `npm ls --all` and `expo install --check`. A clean install and rebuild reproduced all 92,621 bytes of the npm archive. It contained 145 files.
+The library and example use Expo 58.1.5 and Expo Modules Core 58.2.4. On December 30, 2026, `npm audit` found no advisories in either lockfile. Both projects passed `npm ls --all` and `expo install --check` with npm 11.
+
+The first CI run failed on Node 22. The `glob` and `minimatch` overrides left out the major versions they installed, so npm 10 looked for older versions. Adding the installed versions to the override keys fixed the problem. Clean installs on Node 22 with npm 10.9.9 and Node 24 with npm 11.21.3 produced identical archives. Each contained 145 files and measured 92,622 bytes.
 
 All 199 Jest tests passed in shuffled order on Node 22, 24 and 26. The tests covered all 478 lines, 491 statements, 93 functions and 351 branches in the coverage report. Stryker tried 947 changes to the code. The tests caught 923, 11 timed out and 13 survived, for a mutation score of 98.63%. Z3 found no counterexample in the [ten models](./tests/invariants.smt2).
 

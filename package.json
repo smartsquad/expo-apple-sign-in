@@ -155,8 +155,8 @@
       "react-dom": "$react-dom",
       "@types/react": "$@types/react"
     },
-    "minimatch@10": "^11.0.8",
-    "glob@10 || 13": "^14.0.6",
+    "minimatch@10 || 11": "^11.0.8",
+    "glob@10 || 13 || 14": "^14.0.6",
     "parse5@7": "^8.1.1",
     "typed-rest-client": {
       "qs": "^6.17.2"
