@@ -1,8 +1,8 @@
 # Installation
 
-**expo-apple-sign-in requires Expo SDK 58.** The native code is written with Expo Modules 2.0, which earlier SDKs do not support, and Expo Go cannot load it, so iOS and Android need a development build.
+Start with an Expo SDK 58 project or the SDK 59 beta. On iOS and Android, use a development build because Expo Go doesn't include the native module.
 
-Installing the library takes three steps: add the package, register its config plugin, and rebuild the native app so the new module and the Sign in with Apple entitlement are compiled in. Afterwards, `AppleAuth.isAvailable()` tells you whether the module loaded.
+If [your app uses Swift Package Manager](/getting-started/compatibility#swift-package-manager-and-cocoapods), install `expo-apple-sign-in` 1.2.2 or later. The package includes both the Swift manifest and the CocoaPods podspec. You can keep the build system your app already uses.
 
 ## Install the package
 
@@ -27,6 +27,8 @@ bunx expo install expo-apple-sign-in
 ```
 
 :::
+
+If you installed a local archive to try the SDK 59 beta, run `npx expo install expo-apple-sign-in@latest` to switch back to npm. Check that your app's `package.json` lists a version in place of the `file:` path, then rebuild the app.
 
 ## Add the config plugin
 

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'expo.modules.applesignin'
-version = '1.2.1'
+version = '1.2.2'
 
 expoModule {
   v2 true
@@ -14,7 +14,7 @@ android {
   namespace "expo.modules.applesignin"
   defaultConfig {
     versionCode 1
-    versionName "1.2.1"
+    versionName "1.2.2"
     consumerProguardFiles 'proguard-rules.pro'
   }
   testOptions {

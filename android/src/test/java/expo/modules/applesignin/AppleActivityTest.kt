@@ -15,6 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 import expo.modules.applesignin.AppleSignInCoordinator as Coordinator
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -73,12 +74,36 @@ class AppleActivityTest {
     override fun hasGesture() = false
   }
 
-  @Test fun interceptsOnlyMatchingPostsWhileTheActivityIsOpen() {
+  @Test fun canceledRequestsDismissOnlyTheirOwnActivity() = runBlocking {
+    val options = SignInOptions(clientId = "test", redirectUri = callback)
+    for (started in listOf(true, false)) {
+      val first = async(start = CoroutineStart.UNDISPATCHED) { Coordinator.signIn(options) }
+      val application = shadowOf(RuntimeEnvironment.getApplication())
+      val stale = Robolectric.buildActivity(AppleSignInActivity::class.java, application.nextStartedActivity)
+      if (started) stale.setup()
+      first.cancelAndJoin()
+
+      val next = async(start = CoroutineStart.UNDISPATCHED) { runCatching { Coordinator.signIn(options) } }
+      val active = Robolectric.buildActivity(AppleSignInActivity::class.java, application.nextStartedActivity).setup()
+      if (!started) stale.create()
+      shadowOf(Looper.getMainLooper()).idle()
+      assertTrue(stale.get().isFinishing)
+      if (started) stale.pause().stop()
+      stale.destroy()
+      assertFalse(active.get().isFinishing)
+      assertFalse(next.isCompleted)
+      active.get().onBackPressedDispatcher.onBackPressed()
+      active.pause().stop().destroy()
+      val failure = withTimeout(2000) { next.await() }.exceptionOrNull() as AppleAuthNativeError
+      assertEquals("ERR_REQUEST_CANCELED", failure.code)
+    }
+  }
+
+  @Test fun interceptsOnlyMatchingPostsWhileTheActivityIsOpen() = runBlocking {
     for (close in listOf(false, true)) {
-      val intent = Intent(RuntimeEnvironment.getApplication(), AppleSignInActivity::class.java)
-        .putExtra(Coordinator.EXTRA_CLIENT_ID, "example")
-        .putExtra(Coordinator.EXTRA_REDIRECT_URI, callback)
-        .putExtra(Coordinator.EXTRA_SCOPES, "email name")
+      val options = SignInOptions(clientId = "example", redirectUri = callback, scopes = listOf("email", "fullName"))
+      val result = async(start = CoroutineStart.UNDISPATCHED) { runCatching { Coordinator.signIn(options) } }
+      val intent = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
       val controller = Robolectric.buildActivity(AppleSignInActivity::class.java, intent).setup()
       val activity = controller.get()
       val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
@@ -96,6 +121,8 @@ class AppleActivityTest {
       shadowOf(Looper.getMainLooper()).idle()
       assertEquals(if (close) null else FormInterceptor.JS_TO_INJECT, shadowOf(view).lastEvaluatedJavascript)
       controller.pause().stop().destroy()
+      val failure = withTimeout(2000) { result.await() }.exceptionOrNull() as AppleAuthNativeError
+      assertEquals("ERR_REQUEST_CANCELED", failure.code)
     }
   }
 

@@ -14,7 +14,12 @@ export default {
           url: 'http://127.0.0.1:' + (production ? 43181 : 43180),
           command: {
             executable: 'npm',
-            args: ['run', production ? 'web:serve' : 'web', '--prefix', 'example'],
+            args: [
+              'run',
+              production ? 'web:serve' : 'web',
+              '--prefix',
+              process.env.EXPO_APP ?? 'example',
+            ],
             env: {
               NODE_ENV: production ? 'production' : 'development',
               CI: '1',

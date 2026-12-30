@@ -10,7 +10,7 @@ If the docs do not answer your question, [open an issue with the question form](
 
 ## What to include
 
-- Give the Expo SDK version and the `expo-apple-sign-in` version.
+- Give the exact `expo` and `expo-apple-sign-in` versions. For iOS build failures, include your Xcode version and whether the app uses Swift Package Manager or CocoaPods.
 - Name the platform: iOS, Android, or web.
 - Say whether you run a development build.
 - Paste the error `code`, such as `ERR_NOT_CONFIGURED`.

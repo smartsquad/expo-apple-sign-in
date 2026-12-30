@@ -19,6 +19,8 @@ it('keeps the native package, both lockfiles, skill and release notes on the lib
   expect(lock.packages[''].version).toBe(version)
   expect(app.packages['..'].version).toBe(version)
   expect(app.packages['..'].devDependencies).toEqual(pkg.devDependencies)
+  expect(app.packages['..'].peerDependencies).toEqual(pkg.peerDependencies)
+  expect(lock.packages[''].peerDependencies).toEqual(pkg.peerDependencies)
   const gradle = read('android/build.gradle')
   expect(gradle).toContain("version = '" + version + "'")
   expect(gradle).toContain('versionName "' + version + '"')
@@ -63,9 +65,9 @@ it('keeps both native modules and their credential records aligned with JavaScri
   }
 })
 
-it('resolves DocSearch optional peers to the same React and React types as the app', () => {
+it('keeps the linked example on the same overrides and React peers as the library', () => {
   const example = JSON.parse(read('example/package.json'))
-  expect(example.overrides['@docsearch/react']).toEqual(pkg.overrides['@docsearch/react'])
+  expect(example.overrides).toEqual(pkg.overrides)
   const { packages } = JSON.parse(read('package-lock.json'))
   for (const peer of ['react', 'react-dom', '@types/react']) {
     expect(pkg.overrides['@docsearch/react'][peer]).toBe('$' + peer)

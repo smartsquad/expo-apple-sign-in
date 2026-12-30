@@ -8,7 +8,7 @@
 <h1 align="center">expo-apple-sign-in</h1>
 
 <p align="center">
-  <strong>Sign in with Apple for Expo SDK 58.</strong><br />
+  <strong>Sign in with Apple for Expo.</strong><br />
   One API and one Apple-style button for iOS, Android and web, with adapters for Supabase, Clerk and Firebase
 </p>
 
@@ -16,7 +16,7 @@
   <a href="https://www.npmjs.com/package/expo-apple-sign-in"><img src="https://img.shields.io/npm/v/expo-apple-sign-in?style=flat-square" alt="npm version" /></a>
   <a href="https://skills.sh/smartsquad/expo-apple-sign-in"><img src="https://skills.sh/b/smartsquad/expo-apple-sign-in" alt="skills.sh" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="License: MIT" /></a>
-  <a href="https://expo.dev/"><img src="https://img.shields.io/badge/Expo%20SDK-58-000020?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 58" /></a>
+  <a href="https://exsi.smartsquad.io/getting-started/compatibility.html"><img src="https://img.shields.io/badge/Expo%20SDK-58%20%7C%2059%20beta-000020?style=flat-square&logo=expo&logoColor=white" alt="Expo SDK 58 and SDK 59 beta" /></a>
   <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20Android%20%7C%20Web-4630EB?style=flat-square" alt="Platforms: iOS, Android, Web" />
 </p>
 
@@ -30,13 +30,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/public/og.png" alt="expo-apple-sign-in. Sign in with Apple for Expo SDK 58." width="800" />
+  <img src="docs/public/og.png" alt="Sign in with Apple for Expo on iOS, Android and web." width="800" />
 </p>
 
 ---
 
 > [!IMPORTANT]
-> **Expo SDK 58 only.** The native code is written with Expo Modules 2.0 (`@ExpoModule` and `@JS`), which earlier SDKs do not support. Expo Go cannot load the native module, so iOS and Android need a development build.
+> **Use a development build on iOS and Android.** Expo Go doesn't include this native module. The example runs on SDK 58. New iOS projects on the [SDK 59 beta](https://expo.dev/changelog/sdk-59-beta) use Swift Package Manager, which needs `expo-apple-sign-in` 1.2.2 or later. [Existing CocoaPods projects](https://exsi.smartsquad.io/getting-started/compatibility.html#swift-package-manager-and-cocoapods) can keep their setup.
 
 ## Install
 

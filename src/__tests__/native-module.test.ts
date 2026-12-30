@@ -10,7 +10,7 @@ afterEach(() => {
   Platform.OS = 'ios'
 })
 
-it('prefers the SDK 58 host over the optional binding and never caches a missing module', () => {
+it('prefers the Expo host over the optional binding and never caches a missing module', () => {
   const host = { isAvailable: () => true }
   const optional = jest.mocked(requireOptionalNativeModule)
   for (const fallback of [null, { isAvailable: () => false }]) {

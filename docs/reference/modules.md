@@ -67,6 +67,8 @@ The excerpts omit `getCredentialState`, and the iOS excerpt also omits the metho
 
 ## iOS
 
+Swift Package Manager reads `Package.swift` at the package root. CocoaPods reads `ios/ExpoAppleSignIn.podspec`. Both build the Swift sources in `ios/` and link `AuthenticationServices`. Expo generates the `ExpoModulesCoreHeaders` dependency during prebuild, so you don't need to add a Swift package in Xcode yourself.
+
 The iOS module runs `AuthenticationServices`. For each call it creates an `ASAuthorizationAppleIDProvider` request with the `login` operation, the requested scopes, the nonce, and the state, and presents it over the key window of the app. The scope values `name` and `fullName` map to the full name scope, `email` maps to the email scope, and any other value is ignored.
 
 Only one sign-in can run at a time. A second call while the first is pending fails with `ERR_REQUEST_FAILED` and a message that contains `A Sign in with Apple request is already in progress`. A call made when no window is available to present the sheet fails with the same code.
@@ -91,9 +93,11 @@ The Android module has no system API for Sign in with Apple, so it follows Apple
 
 With `form_post`, Apple sends the result as a POST request to the redirect URI. The activity watches the WebView traffic for a POST request whose scheme, host, port, and path equal those of `redirectUri`. A trailing slash on the path does not matter, and neither do the query and the fragment. When such a request appears, the activity stops the load and runs a small script that collects every named field of the page forms and passes them to Kotlin as one JSON object. The fields `id_token`, `code`, `state`, and `user` become the credential record. The `user` field carries the email and the first and last name, and appears only on the first authorization. Apple's web flow sends no middle name, prefix, suffix, or nickname, so those record fields stay empty. The native record also leaves `user` (the identifier) empty on Android, and `realUserStatus` is always `unknown`. The JavaScript layer takes the identifier from the `sub` claim of the identity token.
 
-The close button ends the flow as a cancel, and so does the system back action, which the activity handles through `OnBackPressedDispatcher`. If the activity is destroyed before a result arrives, the pending request is canceled as well. Only one request can be pending at a time. A second `signIn` call rejects with `ERR_REQUEST_FAILED` and a message that contains `A Sign in with Apple request is already in progress.`
+Closing the screen, pressing Back or destroying the activity before Apple replies cancels the request. If the calling coroutine is canceled first, the activity closes. A late callback from that activity can't end a new sign-in.
 
-The library manifest declares `configChanges` for orientation, screen size, hardware keyboard availability, screen layout, and UI mode, so a rotation or a switch to dark mode keeps the activity, its WebView, and the page Apple is showing. The activity also uses `adjustResize`, so the page resizes when the keyboard opens. `android/build.gradle` sets the library version to `1.2.1`.
+Only one request can be pending at a time. A second `signIn` call rejects with `ERR_REQUEST_FAILED` and a message that contains `A Sign in with Apple request is already in progress.`
+
+The library manifest declares `configChanges` for orientation, screen size, hardware keyboard availability, screen layout, and UI mode, so a rotation or a switch to dark mode keeps the activity, its WebView, and the page Apple is showing. The activity also uses `adjustResize`, so the page resizes when the keyboard opens. `android/build.gradle` sets the library version to `1.2.2`.
 
 ## How errors reach JavaScript
 

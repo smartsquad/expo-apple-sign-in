@@ -17,7 +17,7 @@ Sign-in with a token needs no OAuth secret. The `.p8` key and the secret derived
 
 ## Install the client
 
-Add `expo-apple-sign-in` as described in [Installation](/getting-started/installation), then add the Supabase client. If you’re on an older Node release, check `node --version` first. [Supabase JS 2.120.1](https://www.npmjs.com/package/@supabase/supabase-js/v/2.120.1) requires Node 22 or later.
+Add `expo-apple-sign-in` as described in [Installation](/getting-started/installation), then add the Supabase client. If you’re on an older Node release, check `node --version` first. [Supabase JS 2.121.0](https://www.npmjs.com/package/@supabase/supabase-js/v/2.121.0) requires Node 22 or later.
 
 ::: code-group
 

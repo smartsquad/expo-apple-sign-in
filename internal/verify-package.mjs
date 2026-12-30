@@ -1,4 +1,5 @@
 import { buildSync } from 'esbuild'
+import * as fc from 'fast-check'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { constants, copyFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -32,6 +33,7 @@ function checkFiles(files) {
   for (const file of [
     'README.md',
     'LICENSE',
+    'Package.swift',
     'expo-module.config.json',
     'android/build.gradle',
     'android/proguard-rules.pro',
@@ -109,11 +111,34 @@ function checkBundle(condition, limit) {
   assert(bytes <= limit, condition + ' exceeded its ' + limit + '-byte budget')
 }
 
+function checkExpoPeer(range) {
+  // Use the same semver implementation as the npm CLI that installed the archive.
+  const { satisfies } = createRequire(process.env.npm_execpath)('semver')
+  fc.assert(
+    fc.property(
+      fc.nat(100),
+      fc.nat(100),
+      fc.constantFrom('canary-', 'beta.', 'rc.'),
+      (minor, patch, tag) => {
+        for (const major of [57, 58, 59, 60]) {
+          assert.equal(satisfies(major + '.' + minor + '.' + patch, range), major >= 58)
+          assert.equal(
+            satisfies(major + '.0.0-' + tag + patch, range),
+            major === 59 || major === 60
+          )
+        }
+      }
+    )
+  )
+}
+
 async function checkConsumer() {
   const load = createRequire(join(app, 'index.js'))
   const installed = join(app, 'node_modules', pkg.name)
   assert.equal(load.resolve(pkg.name + '/package.json'), join(installed, 'package.json'))
-  assert.equal(load(pkg.name + '/package.json').version, pkg.version)
+  const manifest = load(pkg.name + '/package.json')
+  assert.equal(manifest.version, pkg.version)
+  checkExpoPeer(manifest.peerDependencies.expo)
   const plugin = load(pkg.name + '/app.plugin').default
   assert.equal(plugin, load(pkg.name + '/app.plugin.js').default)
   const config = plugin({ name: 'Test', slug: 'test', _internal: { projectRoot: app } })
@@ -179,7 +204,7 @@ try {
   writeFileSync(join(app, 'package.json'), '{"private":true}')
   // Only the optional provider suite needs registry access. The peer dependencies live in the checkout.
   const extras = providers
-    ? ['firebase@13.5.1', 'firebase-tools@16.0.1', '@supabase/supabase-js@2.120.1']
+    ? ['firebase@13.5.1', 'firebase-tools@16.0.1', '@supabase/supabase-js@2.121.0']
     : ['--offline']
   npm(app, 'install', '--legacy-peer-deps', '--no-save', path, ...extras)
   await checkConsumer()

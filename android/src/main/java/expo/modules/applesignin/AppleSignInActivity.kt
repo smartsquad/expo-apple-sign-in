@@ -40,6 +40,15 @@ class AppleSignInActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    val id = intent.getStringExtra(AppleSignInCoordinator.EXTRA_REQUEST_ID)
+    val active = AppleSignInCoordinator.onCancellation(id) {
+      mainHandler.post { finishSignIn() }
+    }
+    if (!active) {
+      finishSignIn()
+      return
+    }
+
     val clientId = intent.getStringExtra(AppleSignInCoordinator.EXTRA_CLIENT_ID)
     val redirect = intent.getStringExtra(AppleSignInCoordinator.EXTRA_REDIRECT_URI)
     val nonce = intent.getStringExtra(AppleSignInCoordinator.EXTRA_NONCE)

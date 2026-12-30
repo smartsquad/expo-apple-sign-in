@@ -1,11 +1,11 @@
 ---
 name: expo-apple-sign-in
-description: "Add Sign in with Apple to an Expo SDK 58 app on iOS, Android, and web with expo-apple-sign-in: one AppleAuth.signIn call, the useAppleAuth hook, the AppleButton component, and adapters for Supabase, Clerk, and Firebase. Use when adding Apple login to an Expo or React Native app, replacing expo-apple-authentication or @invertase/react-native-apple-authentication, setting up the Services ID and redirect URI that Android and web need, passing the nonce to Supabase signInWithIdToken or Firebase, wiring Clerk oauth_token_apple, enabling web redirect sign-in on phones, verifying the identity token on a server, or testing Apple sign-in locally through a tunnel. Do not use for Expo SDK 57 or older, Expo Go, or native apps without Expo. Triggers: sign in with apple, apple login, apple auth, apple id, expo-apple-authentication, AuthenticationServices, Services ID, invalid_client, redirect_uri, nonce mismatch, ERR_REQUEST_CANCELED, appleid.apple.com."
+description: "Add Sign in with Apple to an Expo SDK 58 or SDK 59 beta app on iOS, Android, and web with expo-apple-sign-in: one AppleAuth.signIn call, the useAppleAuth hook, the AppleButton component, and adapters for Supabase, Clerk, and Firebase. Use when adding Apple login to an Expo or React Native app, replacing expo-apple-authentication or @invertase/react-native-apple-authentication, setting up the Services ID and redirect URI that Android and web need, passing the nonce to Supabase signInWithIdToken or Firebase, wiring Clerk oauth_token_apple, enabling web redirect sign-in on phones, verifying the identity token on a server, or testing Apple sign-in locally through a tunnel. Do not use for Expo SDK 57 or older, Expo Go, or native apps without Expo. Triggers: sign in with apple, apple login, apple auth, apple id, expo-apple-authentication, AuthenticationServices, Services ID, invalid_client, redirect_uri, nonce mismatch, ERR_REQUEST_CANCELED, appleid.apple.com."
 license: MIT
-compatibility: Expo SDK 58 apps built as development or release builds (Expo Go cannot load the native module). Android and web need an Apple Services ID and an HTTPS redirect URI.
+compatibility: Expo SDK 58 or SDK 59 beta with a development or release build. Expo Go cannot load the native module. Android and web need an Apple Services ID and an HTTPS redirect URI.
 metadata:
   author: massimodeluisa
-  version: "1.2.1"
+  version: "1.2.2"
   website: https://exsi.smartsquad.io
   repository: https://github.com/smartsquad/expo-apple-sign-in
   npm: https://www.npmjs.com/package/expo-apple-sign-in
@@ -13,7 +13,9 @@ metadata:
 
 # expo-apple-sign-in
 
-One API and one credential shape for Sign in with Apple on iOS (`AuthenticationServices`), Android (Services ID web flow in a WebView), and web (Apple JS popup or full-page redirect). Built with Expo Modules 2.0 for Expo SDK 58 only.
+One API and one credential shape for Sign in with Apple on iOS (`AuthenticationServices`), Android (Services ID web flow in a WebView), and web (Apple JS popup or full-page redirect). The native code uses Expo Modules 2.0. SDK 58 is the minimum.
+
+For the SDK 59 beta, check `ios.useCocoaPods` in the app config. If it is `false`, the app uses Swift Package Manager. Install `expo-apple-sign-in` 1.2.2 or later so Expo can find `Package.swift` at the root of the package. Keep existing CocoaPods projects on their current setup. Check the [compatibility guide](https://exsi.smartsquad.io/getting-started/compatibility.html) before recommending a newer SDK.
 
 ## Rules
 
@@ -229,6 +231,8 @@ Send the identity token over HTTPS. For a server-issued nonce, consume the pendi
 5. The `nonce` claim equals the SHA-256 hex digest of the expected raw nonce.
 
 Use the verified `sub` as the account key. For the [code exchange](https://exsi.smartsquad.io/guides/backend.html#exchange-the-authorization-code), include the original Return URL on Android and web. Omit it for native iOS.
+
+Preserve relay addresses on both `private.icloud.com` and `privaterelay.appleid.com`. Read `is_private_email` from the verified token to identify a relay address.
 
 ## Test locally
 

@@ -48,6 +48,10 @@ jobs:
           npm ci --ignore-scripts --prefix example
       - name: Check SDK 58 dependencies
         run: npm run ${{ inputs.refresh_dependencies && 'deps:update' || 'deps:check' }}
+      - name: Check both lockfiles for high and critical advisories
+        run: |
+          npm audit --audit-level=high
+          npm audit --prefix example --audit-level=high
       - name: Lint
         run: npm run lint -- --max-warnings 0
       - name: Test
@@ -149,13 +153,60 @@ jobs:
         run: npm run test:ios
       - name: Build the unsigned example and check Expo registration
         if: matrix.platform == 'ios'
-        working-directory: example/ios
+        working-directory: example
+        run: bash ../tests/ios-build.sh pods "$RUNNER_TEMP/ios"
+
+  sdk_versions:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      versions: ${{ steps.sdks.outputs.versions }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Resolve Expo versions once for all platforms
+        id: sdks
         run: |
-          pod install
-          version=$(node -p "require('../../package.json').version")
-          grep -Fq "ExpoAppleSignIn ($version)" Podfile.lock
-          xcodebuild -quiet -workspace AppleSignInExample.xcworkspace \
-            -scheme AppleSignInExample -configuration Debug -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/ios" CODE_SIGNING_ALLOWED=NO SKIP_BUNDLING=1 build
-          grep -Fq 'ExpoAppleSignInModule.self' 'Pods/Target Support Files/Pods-AppleSignInExample/ExpoModulesProvider.swift'
-          test -s "$RUNNER_TEMP/ios/Build/Products/Debug-iphonesimulator/ExpoAppleSignIn/libExpoAppleSignIn.a"
+          versions=$(npm run --silent test:sdk -- --matrix)
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+          echo "Expo versions for compatibility tests: $versions" >> "$GITHUB_STEP_SUMMARY"
+
+  compatibility:
+    needs: sdk_versions
+    if: github.ref_type != 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        expo: ${{ fromJSON(needs.sdk_versions.outputs.versions) }}
+        platform: [android, ios, pods, web]
+    runs-on: ${{ (matrix.platform == 'ios' || matrix.platform == 'pods') && 'macos-26-intel' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --ignore-scripts
+      - name: Install Chromium
+        if: matrix.platform == 'web'
+        run: npx @e2e-dev/web install chromium --with-deps
+      - name: Build the library and install it in a fresh Expo app
+        env:
+          EXPO_VERSION: ${{ matrix.expo }}
+        run: |
+          npm run build
+          npm run test:sdk -- "$EXPO_VERSION" "${{ matrix.platform }}"

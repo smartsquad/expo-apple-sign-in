@@ -3,12 +3,14 @@ set -euo pipefail
 
 : "${JAVA_HOME:?Set JAVA_HOME to the JDK used by Gradle}"
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK directory}"
-example/android/gradlew -p example/android \
+app=${EXPO_APP:-example}
+library="$app/node_modules/expo-apple-sign-in"
+"$app/android/gradlew" -p "$app/android" \
   :expo-apple-sign-in:testDebugUnitTest :expo-apple-sign-in:bundleReleaseAar :expo:bundleReleaseAar "$@"
 
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/classes.jar" "$tmp/rules.pro" "$tmp/kept.jar" "$tmp/expo.jar" "$tmp/expected" "$tmp/actual"; rmdir "$tmp"' EXIT
-aar=android/build/outputs/aar/expo-apple-sign-in-release.aar
+aar="$library/android/build/outputs/aar/expo-apple-sign-in-release.aar"
 unzip -p "$aar" classes.jar > "$tmp/classes.jar"
 unzip -p "$aar" proguard.txt > "$tmp/rules.pro"
 for namespace in expo.modules.applesignin io.github.expo.modules.v2 io.github.expo.kolibri; do
@@ -36,9 +38,12 @@ grep -q '^expo.modules.applesignin.ExpoAppleSignInModule signIn (' "$tmp/expecte
 diff -u "$tmp/expected" "$tmp/actual"
 
 # The Expo compiler plugin supplies the list. Legacy registration would create a second instance.
-node -e 'require("node:assert/strict").equal(require("./expo-module.config.json").android?.modules, undefined)'
+node -e '
+  const config = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+  require("node:assert/strict").equal(config.android?.modules, undefined)
+' < "$library/expo-module.config.json"
 class=expo/modules/applesignin/ExpoAppleSignInModule
-unzip -p example/node_modules/expo/android/build/outputs/aar/expo-release.aar classes.jar > "$tmp/expo.jar"
+unzip -p "$app/node_modules/expo/android/build/outputs/aar/expo-release.aar" classes.jar > "$tmp/expo.jar"
 count=$("$JAVA_HOME/bin/javap" -classpath "$tmp/expo.jar" -c expo.modules.ExpoModulesV2ModuleList | grep -Fc "class $class")
 test "$count" = 1
 echo "Android release classes, members and Expo registration passed."
