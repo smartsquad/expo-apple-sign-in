@@ -65,6 +65,28 @@
 (check-sat)
 (pop)
 
+; Android: order the UI thread's lookup, registration and active check against a canceled waiter.
+; The waiter removes its slot before it cancels the deferred. Each event has a linearization point.
+(declare-const lookup Int)
+(declare-const listen Int)
+(declare-const inspectActive Int)
+(declare-const detach Int)
+(declare-const signalCancel Int)
+(define-fun matched () Bool (< lookup detach))
+(define-fun opensView () Bool (and matched (< inspectActive signalCancel)))
+(define-fun observesCancel () Bool (and matched (< listen signalCancel)))
+(echo "Android: an activity cannot open on cancellation without a registered dismissal")
+(push)
+(assert (distinct lookup listen inspectActive detach signalCancel))
+(assert (< lookup listen inspectActive))
+(assert (< detach signalCancel))
+(assert (not (and
+  (=> opensView observesCancel)
+  (=> (< detach lookup) (not opensView))
+  (=> (< signalCancel inspectActive) (not opensView)))))
+(check-sat)
+(pop)
+
 ; Each hook invocation enters once and reaches its finally block at most once.
 (declare-const pending Int)
 (define-fun balanced ((count Int) (s Int) (f Int)) Bool

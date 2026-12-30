@@ -8,6 +8,8 @@ Only the 1.x line receives security fixes.
 |---------|--------------------------|
 | `1.x`   | Supported on Expo SDK 58 |
 
+See [compatibility](https://exsi.smartsquad.io/getting-started/compatibility.html) for the SDK previews we've tested.
+
 ## Reporting a vulnerability
 
 To report a vulnerability, email [massimodeluisa@me.com](mailto:massimodeluisa@me.com). Do not open a public issue or discussion. The maintainers reply by email.

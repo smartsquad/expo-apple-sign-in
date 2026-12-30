@@ -35,10 +35,15 @@ body:
   - type: input
     id: expo-sdk
     attributes:
-      label: Expo SDK version
-      placeholder: '58'
+      label: Installed expo version
+      placeholder: '59.0.5'
     validations:
       required: true
+  - type: input
+    id: ios-build
+    attributes:
+      label: Which Xcode version and package manager does your iOS build use?
+      placeholder: Xcode 27.3 with Swift Package Manager or CocoaPods
   - type: input
     id: library-version
     attributes:

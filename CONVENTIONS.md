@@ -36,7 +36,7 @@ User-facing Apple button labels stay the official English HIG strings (`Sign in 
 | Docs | `docs/` | VitePress site, GitHub Pages (images-in-motion pattern) |
 | Example | `example/` | Compact Expo SDK 58 app (expo/examples shape) with `AppleButton` |
 
-- Target **Expo SDK 58** and **Expo Modules 2.0** only. Do not regress to the 1.0 `ModuleDefinition` DSL.
+- Keep the example on **Expo SDK 58**. Test the npm archive against **SDK 59** and **SDK 60** as Expo publishes them. Use Expo Modules 2.0 for both native platforms. Keep the Swift package and podspec in sync.
 - Do not add `expo-crypto`, `expo-apple-authentication`, `@invertase/react-native-apple-authentication`, or `react-apple-signin-auth`.
 - iOS uses the app App ID. Android and web need a Services ID (`clientId`) and HTTPS `redirectUri`.
 - The library SHA-256-hashes the nonce for Apple and returns the **raw** nonce on the credential.

@@ -17,12 +17,42 @@ Run `npm run deps:check` to check both dependency trees against Expo SDK 58. To 
 
 You can also run **validate** from GitHub Actions with `refresh_dependencies` selected. The workflow tests the updates and saves a patch for review. It leaves the branch untouched.
 
+Keep `overrides` identical in both manifests. When npm follows the example's local link, it checks the library's development tools against the example's overrides. The Node 22 runners use npm 10. For `glob` and `minimatch`, include the installed major version in the override key too. Otherwise `npm ci` on those runners looks for older versions that the lockfile no longer contains.
+
+When an upstream package accepts a patched version, remove the corresponding override from both files and rerun `npm run deps:check`. CI checks both lockfiles for high and critical advisories.
+
+## Test another Expo SDK
+
+Build the library first. Each command below installs the npm archive in a fresh copy of the example under `agent-tools/sdk-compat`. It takes React, React Native and the other runtime dependencies from the selected Expo package. Your checkout keeps its SDK 58 lockfiles.
+
+```bash
+npm run build
+npm run test:sdk -- 59
+```
+
+The default check validates dependencies, typechecks the app and the library sources in the archive, then exports bundles for iOS, Android and web. Add a platform to run the corresponding [browser](#browser-tests) or [native](#native-tests-and-proofs) tests. The iOS commands need a Mac with Swift 6.3 or later.
+
+| Command | What it checks |
+| --- | --- |
+| `npm run test:sdk -- 59 web` | Chromium runs the example and sends sample form posts to the local callback. |
+| `npm run test:sdk -- 59 android` | Metro exports all three bundles. Gradle runs the Android tests and builds release archives for the R8 and registration checks. |
+| `npm run test:sdk -- 59 ios` | Xcode builds an unsigned simulator app with Swift Package Manager. |
+| `npm run test:sdk -- 59 pods` | Xcode builds the same app with CocoaPods. |
+
+Use an exact version such as `59.0.5` to reproduce a failure. Both iOS checks run the Swift callbacks and verify that the app links `AuthenticationServices`, registers the module and includes the entitlement and localization setting. The test removes its temporary app when it finishes.
+
+Run `npm run --silent test:sdk -- --matrix` to see the versions that npm can resolve for CI. On pull requests, pushes to `main` and manual runs, **validate** checks SDK 59 and adds SDK 60 when a matching package appears on npm. An explicit `npm run test:sdk -- 60` fails if npm can't resolve SDK 60. Tag builds keep the release checks on the locked SDK 58 dependencies.
+
+For example, `^60.0.0-0` accepts `60.0.0-canary.1` and stable releases like `60.0.1`. It excludes `60.0.1-canary.1` because [npm matches prereleases by their full version number](https://github.com/npm/node-semver#prerelease-tags). If all SDK 60 previews fall outside the range, CI warns you and still tests SDK 59. If SDK 59 itself has no matching build, the check fails.
+
 ## Verify
 
 The [verification notes](./VERIFICATION.md) map past fixes to tests and explain which assumptions the proofs make. From the repository root, run the checks that apply to your change.
 
 ```bash
 npm test -- --runInBand --coverage
+npm audit --audit-level=high
+npm audit --prefix example --audit-level=high
 npm run lint -- --max-warnings 0
 npm run typecheck
 npm run build

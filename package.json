@@ -1,7 +1,7 @@
 {
   "name": "expo-apple-sign-in",
-  "version": "1.2.1",
-  "description": "Universal Sign in with Apple for Expo SDK 58 / Modules 2.0. One API, configurable button, iOS + Android + Web. Clerk, Supabase, and Firebase ready.",
+  "version": "1.2.2",
+  "description": "Sign in with Apple for Expo Modules 2.0 on iOS, Android and web. One API, a configurable button and adapters for Clerk, Supabase and Firebase.",
   "main": "build/index.js",
   "types": "build/index.d.ts",
   "react-native": "src/index.ts",
@@ -50,6 +50,7 @@
     "!src/**/*.test.tsx",
     "plugin/build",
     "plugin/src",
+    "Package.swift",
     "ios",
     "android",
     "!android/build",
@@ -74,6 +75,7 @@
     "test:mutations": "stryker run",
     "test:package": "node internal/verify-package.mjs",
     "test:providers": "node internal/verify-package.mjs --providers",
+    "test:sdk": "node internal/check-sdk.mjs",
     "test:performance": "node internal/benchmark.js --check",
     "test:e2e": "npm run test:e2e:example && npm run test:e2e:docs",
     "test:e2e:docs": "npm run docs:build && e2e run tests/docs.e2e.ts --target docs",
@@ -114,24 +116,24 @@
   "devDependencies": {
     "@babel/core": "^7.29.21",
     "@e2e-dev/web": "^0.17.2",
-    "@stryker-mutator/core": "^10.2.0",
-    "@stryker-mutator/jest-runner": "^10.2.0",
+    "@stryker-mutator/core": "^10.3.0",
+    "@stryker-mutator/jest-runner": "^10.3.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^26.6.12",
     "@types/react": "~19.3.4",
     "@types/react-dom": "~19.3.0",
     "babel-jest": "^30.5.2",
-    "babel-preset-expo": "~58.0.31",
+    "babel-preset-expo": "~58.0.32",
     "e2e": "^0.26.1",
     "esbuild": "^0.28.2",
     "eslint": "~9.39.5",
     "eslint-config-universe": "^16.1.2",
-    "expo": "~58.1.4",
-    "expo-modules-core": "~58.2.3",
+    "expo": "~58.1.5",
+    "expo-modules-core": "~58.2.4",
     "fast-check": "^5.0.1",
     "jest": "^30.5.2",
     "jest-environment-jsdom": "^30.5.2",
-    "jest-expo": "~58.0.17",
+    "jest-expo": "~58.0.18",
     "prettier": "^3.10.3",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -139,11 +141,11 @@
     "typescript": "~6.0.3",
     "vitepress": "^1.6.4",
     "vitepress-plugin-group-icons": "^1.8.2",
-    "vitepress-plugin-llms": "^1.15.0",
+    "vitepress-plugin-llms": "^1.16.0",
     "vue": "^3.5.48"
   },
   "peerDependencies": {
-    "expo": ">=58.0.0",
+    "expo": ">=58.0.0 || ^59.0.0-0 || ^60.0.0-0",
     "react": "*",
     "react-native": "*"
   },
@@ -152,6 +154,15 @@
       "react": "$react",
       "react-dom": "$react-dom",
       "@types/react": "$@types/react"
+    },
+    "minimatch@10 || 11": "^11.0.8",
+    "glob@10 || 13 || 14": "^14.0.6",
+    "parse5@7": "^8.1.1",
+    "typed-rest-client": {
+      "qs": "^6.17.2"
+    },
+    "vitepress": {
+      "vite": "^6.4.6"
     }
   },
   "jest": {

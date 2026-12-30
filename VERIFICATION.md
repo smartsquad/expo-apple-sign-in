@@ -65,7 +65,61 @@ The library figures use esbuild 0.28.2 with minified ES modules, automatic JSX, 
 
 The [package check](./internal/verify-package.mjs) allows 15,500 bytes for the native entry and 20,000 each for browser and default JavaScript. The compiled default entry measured 18,990 bytes. The [timing check](./internal/benchmark.js) requires at least 75% of the baseline throughput for ordinary operations, 5 times the baseline for early configuration or linking errors and 25 times the baseline for 8,192 grouped scopes. These margins allow for differences between machines.
 
+## Release 1.2.2
+
+The library and example use Expo 58.1.5 and Expo Modules Core 58.2.4. On December 30, 2026, `npm audit` found no advisories in either lockfile. Both projects passed `npm ls --all` and `expo install --check` with npm 11.
+
+The first CI run failed on Node 22. The `glob` and `minimatch` overrides left out the major versions they installed, so npm 10 looked for older versions. Adding the installed versions to the override keys fixed the problem. Clean installs on Node 22 with npm 10.9.9 and Node 24 with npm 11.21.3 produced identical archives. Each contained 145 files and measured 92,622 bytes.
+
+All 200 Jest tests passed in shuffled order on Node 22, 24 and 26. The tests covered all 478 lines, 491 statements, 93 functions and 351 branches in the coverage report. Stryker tried 947 changes to the code. The tests caught 923, 11 timed out and 13 survived, for a mutation score of 98.63%. Z3 found no counterexample in the [ten models](./tests/invariants.smt2).
+
+The [SDK selection tests](./src/__tests__/sdk-compatibility.test.ts) simulate a registry that lists only patch and minor previews for an SDK. For example, npm rejects `60.0.1-canary.1` for the range `^60.0.0-0`. If SDK 60 has only incompatible previews, the check reports the range and keeps SDK 59 in the matrix.
+
+A separate comparison covered 4,160 versions. For each of SDKs 59 and 60, it combined minor versions 0 through 12 with patch versions 0 through 31. Each combination ran as a stable release and with four suffixes, `-0`, `-beta.2`, `-canary-20261226-1a2b3c` and `-preview.1`. The selector and npm’s version matcher agreed on every case.
+
+Fresh apps on Expo 58.1.5 and 59.0.7 installed the archive. Each passed six sign-in tests and six redirect tests in Chromium. The docs passed 12 more browser tests.
+
+Xcode built unsigned simulator apps with CocoaPods on both SDKs and Swift Package Manager on 59.0.7. All three builds linked `AuthenticationServices`, registered the module once and included the Sign in with Apple entitlement. The SDK 59 app used React Native 0.89.1, Expo Modules Core 59.0.6 and `expo-modules-autolinking` 59.0.7. The Swift tests exercised the callbacks without opening Apple’s sheet.
+
+The [provider checks](./internal/fixtures/provider-sessions.mjs) installed the archive and ran Firebase Auth locally. Supabase JS 2.121.0 used a local HTTP stub. The guide tests exercised both Apple relay domains and varied `email_verified` independently of `is_private_email`.
+
+### Android cancellation
+
+Before the fix, canceling the caller released the pending request but left its activity on screen. The [regression test](./android/src/test/java/expo/modules/applesignin/AppleActivityTest.kt) reproduced this on Android API 26, 35 and 37. It now cancels before and after activity creation, starts a second sign-in and verifies that only the old screen closes. All 22 Android tests passed on Expo 58.1.5 and 59.0.7.
+
+## Expo SDK 59 beta
+
+On December 22, 2026, the published 1.2.1 package bundled for all three platforms on Expo 59.0.5. Swift Package Manager then stopped during iOS prebuild because the podspec was the only place the library declared `AuthenticationServices`. This is why the [SDK checks](./CONTRIBUTING.md#test-another-expo-sdk) build an installed archive as well as exporting JavaScript.
+
+With `Package.swift` in the archive, the following checks passed on Expo 59.0.5 and 59.0.6. Each test app used the matching Expo Modules Core version, React Native 0.89.1, React 19.3.0 and React Native Web 0.22.0. On 59.0.6, both iOS builds used `expo-modules-autolinking` 59.0.6 and registered the module once.
+
+| Platform | What passed |
+| --- | --- |
+| iOS | Xcode 27.3 built unsigned simulator apps with Swift Package Manager and CocoaPods. Both builds included `ExpoAppleSignIn`, its provider entry and the Apple sign-in entitlement. The Swift session tests passed with the SDK 59 exception implementation. |
+| Android | All 19 tests passed. The release archives retained the module's members through R8 and registered the class once. |
+| Web | Chromium passed six example tests and six production callback tests against the installed archive. |
+
+The December 2 SDK 59 canary also reproduced an npm peer conflict. With the updated Expo range, npm resolved the dependency tree without overriding peer checks. The app typechecked and Metro exported bundles for iOS, Android and web with React Native 0.89.0-rc.4. No SDK 60 package was available to run. No test signed into a live Apple account.
+
+The updated archive also passed the Android release checks and an unsigned arm64 iOS simulator build on Expo 58.1.4. The iOS app linked `AuthenticationServices` and included the module, entitlement and localization setting.
+
+### Android sign-in on Expo 59.0.6
+
+An ARM64 release build with R8 enabled ran on two offline Android API 36 emulators. Without a Services ID, the example found the native module and explained how to configure it. With test settings, the first emulator showed an “App isn't responding” dialog. The main thread was creating the WebView, and the sign-in screen took 8.9 seconds to open. An iOS build was running at the same time.
+
+After the other builds finished, six attempts across three app restarts took 77 to 386 milliseconds to open the screen. On a second fresh emulator, the first launch took 857 milliseconds. All three attempts on that emulator passed. Both Back and Close returned `Canceled` and re-enabled the button. The timeout didn't recur. These checks cover opening and dismissing the screen without contacting Apple.
+
+### Early check with React Native 0.90
+
+[Expo plans to use React Native 0.90 for SDK 60](https://expo.dev/changelog/sdk-59-beta). To check for changes to the React Native API, a separate app paired Expo 59.0.5 with the December 16 [React Native nightly](https://reactnative.dev/releases/overview), `0.90.0-nightly-20261216-40af4d8b1`. Expo recommends 0.89.1 for this SDK.
+
+TypeScript checked the app, the public API and all 23 source files in the archive against the nightly's React Native types. Metro exported the three bundles. Prebuild generated the Android project and the iOS project with Swift Package Manager, including the module registration and Apple entitlement. The check stopped before native compilation. SDK 60 still needs its own builds and tests.
+
+On December 30 the same checks passed with the 1.2.2 archive, Expo 59.0.7 and `react-native@0.90.0-nightly-20261228-487484e8c`. Expo still recommended React Native 0.89.1 for SDK 59.
+
 ## What ran with Expo SDK 58
+
+The following measurements describe the 1.2.1 release.
 
 The library and example both use Expo 58.1.4, Expo Modules Core 58.2.3, React 19.3.0 and React Native 0.88.2. Both dependency trees passed `npm ls --all` and `expo install --check`. The React, React DOM, React Native and React Native Web versions follow Expo’s SDK 58 selections. The installed JSX transform requires Babel 7, the React and import lint plugins support ESLint through 9, and the TypeScript parser requires a release below 6.1.
 
@@ -102,13 +156,14 @@ In a disposable copy, the [archive check](./internal/verify-package.mjs) failed 
 
 ## What the proofs establish
 
-[The SMT-LIB file](./tests/invariants.smt2) asks Z3 for a counterexample to each of nine statements. Each query returned `unsat`. The runner fails on a counterexample, an unknown answer, a missing result or a solver error. The transition proofs cover finite sequences of arbitrary length by proving an initial condition and one step from any state satisfying the invariant. They apply to the models below. Tests check the correspondence with the implementation.
+[The SMT-LIB file](./tests/invariants.smt2) asks Z3 for a counterexample to each of ten statements. Each query returned `unsat`. The runner fails on a counterexample, an unknown answer, a missing result or a solver error. The transition proofs cover finite sequences of arbitrary length by proving an initial condition and one step from any state satisfying the invariant. They apply to the models below. Tests check the correspondence with the implementation.
 
 | Model | Statement and assumptions | Implementation check |
 | --- | --- | --- |
 | Configuration | For each key, the last defined value wins. An omitted value is the identity. Patching is associative and repeating a patch has no further effect on the value. | [Generated patches](./src/__tests__/apple-auth.test.ts) include empty values. Mutating an input array or a returned copy leaves stored scopes unchanged. |
 | Web replay | One result in one tab allows at most one replay claim and one delivery. Claiming preserves the result. Delivery and sign-out remove it. | [196 traces](./src/__tests__/redirect.test.ts) combine four outcomes, seven prefixes and seven next actions. Each trace ends with reads and repeat requests. |
 | Native ownership | Successful starts minus releases is zero or one. A different request cannot release the owner. Identifiers must be fresh while stale callbacks can still arrive. | Android uses atomic compare-and-set. Swift serializes the check and update on the main actor and compares controller identity. Both suites send late and duplicate callbacks. |
+| Android cancellation | If a canceled request opens a WebView, it already has a dismissal handler. The model orders the activity's three checks against removal of the request and cancellation of its deferred result. | The activity checks the request ID, registers a handler and then checks that the result is still active. Closing the screen depends on Android running the main thread's queued work. |
 | Hook loading | The pending count equals starts minus completions. A completion requires an outstanding call. The proof assumes counts fit in the exact integer range of JavaScript. | [React tests](./src/__tests__/react.test.tsx) let a second request fail while the first is still running. |
 | Random byte allocation | For a nonnegative byte count `b`, the smallest number of UUID draws that supplies `2b` digits is `ceil(2b / 30)`. The two default slices partition 96 hex digits at position 64. | [Nonce tests](./src/__tests__/nonce.test.ts) check the byte representation, UUID fields, failure without a source and digest agreement with Node. The model assumes a functioning source and says nothing about entropy. |
 | Web Crypto reads | Each byte of an allocated buffer belongs to exactly one read of 1 to 65,536 bytes when the request exceeds the per-call limit. | [Nonce tests](./src/__tests__/nonce.test.ts) check exact content and call counts just below, at and above the first two boundaries. |
@@ -116,7 +171,7 @@ In a disposable copy, the [archive check](./internal/verify-package.mjs) failed 
 | Scope order | After any prefix over `name`, `fullName` and `email`, the canonical order matches the first index of each distinct scope. | [Web tests](./src/__tests__/apple-js.test.ts) use an independent first-index oracle. Android enumerates all 121 valid lists through length four. Swift also includes two unsupported values, for 781 lists. Android applies its documented `name email` default after normalizing an empty list. |
 | Clerk activation | A completed sign-up or sign-in can activate only its own session. A failed transfer, a missing session or a restricted sign-up failure cannot activate a previous session. | [Adapter tests](./src/__tests__/adapters.test.ts) cover all 128 combinations of seven flags, including stale session values on the unused branch. |
 
-As a cross-check, a separate run deliberately changed one rule at a time in memory. For instance, it let a stale callback release the current owner and allowed a second press before a render. For each of the nine changes, Z3 found a counterexample to the altered rule and no counterexample to the other eight.
+As a cross-check, a separate run deliberately changed one rule at a time in memory. For instance, it let a stale callback release the current owner and allowed a second press before a render. For each of the original nine changes, Z3 found a counterexample to the altered rule and no counterexample to the other eight. Disabling the Android dismissal handler in the tenth model produced a counterexample only for that check.
 
 Several other contracts follow directly from the data flow. Each request copies the selected scopes and reads the remaining settings before its first suspension. The configuration contains only strings and an array of strings, so those copies share no mutable members with the caller. A later configuration change affects the next request.
 

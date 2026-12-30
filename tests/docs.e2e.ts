@@ -6,8 +6,43 @@ test('home page', async ({ app, screen, browser }) => {
   await app.open('/')
 
   await expect(browser).toHaveTitle(/Expo Apple Sign In/, { timeout: 30_000 })
-  await expect(screen.getByText('Sign in with Apple for Expo SDK 58')).toBeVisible()
-  await expect(screen.getByText('Requires Expo SDK 58.')).toBeVisible()
+  await expect(screen.getByText('Sign in with Apple for Expo')).toBeVisible()
+  await expect(screen.getByText('Use a development build on iOS and Android.')).toBeVisible()
+  await screen.getByRole('link', 'check your iOS build settings').tap()
+  await expect(browser).toHaveURL('/getting-started/compatibility.html')
+  await expect(screen.getByText('Expo SDK 59 beta')).toBeVisible()
+  await expect(screen.getByRole('row', /Expo SDK 60 Pending/)).toBeVisible()
+})
+
+test('opens the installed docs site and its icons from the published domain', async ({
+  app,
+  browser,
+}) => {
+  await app.open('/')
+  const manifest = await browser.evaluate(async () => {
+    const url = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')!.href
+    const { start_url, scope, icons } = await (await fetch(url)).json()
+    const images = await Promise.all(
+      icons.map(async ({ src }: { src: string }) => {
+        const image = new Image()
+        image.src = new URL(src, url).href
+        await image.decode()
+
+        return image.naturalWidth
+      })
+    )
+
+    return {
+      start: new URL(start_url, url).href,
+      scope: new URL(scope, url).href,
+      images,
+      home: location.href,
+    }
+  })
+  expect(manifest.start).toBe(manifest.home)
+  expect(manifest.scope).toBe(manifest.home)
+  expect(manifest.images.length).toBeGreaterThan(0)
+  expect(manifest.images.every((width: number) => width > 0)).toBe(true)
 })
 
 for (const [path, title] of [

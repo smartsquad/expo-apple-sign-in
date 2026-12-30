@@ -13,9 +13,9 @@
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
-    "expo": "~58.1.4",
+    "expo": "~58.1.5",
     "expo-apple-sign-in": "file:..",
-    "expo-modules-core": "~58.2.3",
+    "expo-modules-core": "~58.2.4",
     "expo-status-bar": "~58.0.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -32,6 +32,15 @@
       "react": "$react",
       "react-dom": "$react-dom",
       "@types/react": "$@types/react"
+    },
+    "minimatch@10 || 11": "^11.0.8",
+    "glob@10 || 13 || 14": "^14.0.6",
+    "parse5@7": "^8.1.1",
+    "typed-rest-client": {
+      "qs": "^6.17.2"
+    },
+    "vitepress": {
+      "vite": "^6.4.6"
     }
   }
 }

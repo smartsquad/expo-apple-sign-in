@@ -18,6 +18,12 @@ npx expo run:android
 
 Web in a browser does not need a native module.
 
+### Swift Package Manager skips the module
+
+When prebuild says that `expo-apple-sign-in` declares native linkage in its podspec, check whether your installed package contains `Package.swift`. The JavaScript bundle can build even when this file is missing.
+
+Version 1.2.1 declares `AuthenticationServices` only in the podspec. [Upgrade to 1.2.2 or later](/getting-started/installation#install-the-package), then run `npx expo prebuild --platform ios` and rebuild your app. The [compatibility guide](/getting-started/compatibility#swift-package-manager-and-cocoapods) explains which package manager Expo uses.
+
 ### The Sign in with Apple entitlement is missing
 
 Symptom: Sign in fails on iOS after you added the plugin, or the Sign in with Apple capability is absent from the generated Xcode project.

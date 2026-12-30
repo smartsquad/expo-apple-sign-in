@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-30
+
+### Added
+
+- Added Swift Package Manager support for Expo SDK 59 and kept CocoaPods support for existing apps.
+- Tested the installed package on the SDK 59 beta and added checks for SDK 60 builds as they appear on npm.
+
+### Changed
+
+- Extended the Expo peer range to include previews of 59.0.0 and 60.0.0 and explained which builds npm can install.
+- Kept SDK 59 checks running when a test registry listed only incompatible SDK 60 previews.
+- Closed the Android sign-in screen when its caller canceled the request, including when the activity was still starting.
+- Updated the SDK 58 example and documented both Apple private relay email domains.
+- Patched dependencies used by the docs and test tools and added an audit of both lockfiles to CI.
+- Restored clean installs with npm 10 on Node 22.
+
 ## [1.2.1] - 2026-12-22
 
 ### Added
@@ -143,7 +159,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - The config plugin loads `@expo/config-plugins` from the Expo process that requires it, so `file:` and sibling installs work.
 - The npm package ships `src` without tests, because the `react-native` and `browser` export conditions point at it.
 
-[Unreleased]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/smartsquad/expo-apple-sign-in/compare/v1.0.2...v1.1.0

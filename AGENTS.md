@@ -17,7 +17,7 @@ House style is inherited from Inksquad-platform, callingyou-ai, clickrisorse-pla
 1. English everywhere.
 2. One API: `AppleAuth.signIn`, `useAppleAuth`, `AppleButton`. Same credential shape on iOS, Android, and web.
 3. The library hashes the nonce and returns the raw value. Callers must not hash it again.
-4. Native code is Expo Modules 2.0 (`@ExpoModule`, `@JS`) on Expo SDK 58 only.
+4. Use Expo Modules 2.0 (`@ExpoModule`, `@JS`). Keep SDK 58 working and run the packed library against SDK 59 and published SDK 60 builds.
 5. Types `T`, interfaces `I`, const maps `E`. Public unprefixed aliases are allowed for Apple terminology.
 6. Commits: `type: summary`, lowercase, subject only, no body, no `Co-authored-by`.
 7. Changelog sections: `Added`, `Changed`, `Removed` only.
@@ -32,6 +32,7 @@ npm test
 npm run typecheck
 npm run lint
 npm run build
+npm run test:sdk -- 59
 npm run docs:dev
 npm run docs:build
 cd example && npm install && npm run web

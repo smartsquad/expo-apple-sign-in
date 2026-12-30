@@ -6,6 +6,48 @@ import { service, text } from './mocks/runtime'
 
 const page = 'guides/backend'
 
+it('keeps both Apple relay domains and reads privacy and verification independently', async () => {
+  const jwtVerify = jest.fn()
+  const { verifyAppleIdentityToken } = guideExample<{
+    verifyAppleIdentityToken: (
+      token: string,
+      nonce: string,
+      audiences: string[]
+    ) => Promise<unknown>
+  }>(page, 'verify-apple-token.ts', { jose: { jwtVerify, createRemoteJWKSet: jest.fn() } })
+  const claims = [true, 'true', false, 'false', undefined]
+  const addresses = [
+    'a@privaterelay.appleid.com',
+    'a@private.icloud.com',
+    'a@example.com',
+    '',
+    undefined,
+  ]
+  for (const email of addresses) {
+    for (const privacy of claims) {
+      for (const verified of claims) {
+        jwtVerify.mockResolvedValueOnce({
+          payload: {
+            sub: 'account',
+            nonce: sha256Hex('raw'),
+            email,
+            is_private_email: privacy,
+            email_verified: verified,
+          },
+        })
+        await expect(
+          verifyAppleIdentityToken('sample', 'raw', [service.clientId])
+        ).resolves.toMatchObject({
+          appleUserId: 'account',
+          email: email || null,
+          isPrivateEmail: String(privacy) === 'true',
+          emailVerified: String(verified) === 'true',
+        })
+      }
+    }
+  }
+})
+
 it('passes the server’s expected client and nonce to the verifier in the sign-in guide', async () => {
   const jwtVerify = jest.fn()
   const keys = jest.fn()

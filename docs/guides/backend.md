@@ -198,7 +198,9 @@ Verify the returned identity token against the same sign-in attempt before assoc
 
 ## Private relay emails and real user status
 
-People can hide their real address. The `email` claim then holds a private relay address (it ends in `@privaterelay.appleid.com`) that Apple forwards to the real inbox, and you should store it like any other email. The claims `is_private_email` and `email_verified` tell you which case you are in, and the sample above exposes both.
+When someone hides their email, Apple gives your app a relay address and forwards mail to their inbox. Store the address as Apple returns it. If you filter email domains, [allow both `private.icloud.com` and `privaterelay.appleid.com`](https://developer.apple.com/news/?id=1ptvdtcm). Existing addresses keep working.
+
+Read `is_private_email` from the verified token to tell whether Apple supplied a relay address. The separate `email_verified` claim tells you whether Apple verified the address. Some accounts have no email, so use the verified `sub` to look up the account.
 
 When present, `real_user_status` is a hint from Apple. A value of `0` means the check is unsupported, `1` means Apple couldn’t tell and `2` means the person is likely real. A new Apple Account can return `1`. [Apple advises against blocking someone on that basis](https://developer.apple.com/documentation/authenticationservices/asauthorizationappleidcredential/realuserstatus).
 

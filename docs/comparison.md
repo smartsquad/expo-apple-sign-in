@@ -78,7 +78,7 @@ The sums count each package once for the target it serves. The native figure for
 
 `expo-apple-sign-in` is not the best fit in these cases:
 
-- Expo SDK 57 or older. `expo-apple-sign-in` declares `expo` `>=58.0.0` as a peer dependency. `expo-apple-authentication` has an `sdk-57` dist-tag that points to 57.0.2.
+- Expo SDK 57 or older. `expo-apple-sign-in` needs at least SDK 58. `expo-apple-authentication` has an `sdk-57` dist-tag that points to 57.0.2.
 - React Native without Expo. The `expo` peer dependency is required. `@invertase/react-native-apple-authentication` declares no peer dependencies and works through the React Native bridge.
 - An app that targets iOS below 16.4. The `expo-apple-sign-in` podspec sets iOS 16.4 as the minimum. The Invertase podspec sets iOS 9.0, and its JavaScript module reports that Apple authentication works on devices running iOS 13 or later (`lib/AppleAuthModule.js:23-24`).
 - macOS or visionOS. The Invertase podspec lists both, and its README documents macOS 10.15 and later through `react-native-macos`. `expo-apple-sign-in` documents iOS, Android, and web, and its podspec adds only tvOS.
@@ -86,7 +86,7 @@ The sums count each package once for the target it serves. The native figure for
 - A web-only React app. `react-apple-signin-auth` needs `react` and `react-dom` as its only peer dependencies, adds 2,620 bytes gzipped in the web bundle, and loads Apple's script from Apple's CDN.
 - An iOS-only app that already works. If it hashes its own nonce and uses the system button, a move adds no platform coverage. The [migration page](/migration/expo-apple-authentication) lists what changes.
 
-## Google Sign-In, and Apple without Expo 58 {#google-sign-in-and-apple-without-expo-58}
+## Google Sign-In and Apple sign-in without Expo {#google-sign-in-and-apple-without-expo-58}
 
 This package already signs in with Apple on Android. A Kotlin activity opens Apple's authorize page in a WebView. It does not sign in with Google, and it does not run on Expo SDK 57 or on React Native without Expo.
 
@@ -94,7 +94,7 @@ Two other libraries cover those jobs, and both are good.
 
 [`react-native-nitro-google-signin`](https://react-native-nitro-google-sign-in.github.io/) is Google Sign-In on Nitro Modules. Version 2.3.0 is MIT licensed. Android uses Credential Manager, and iOS uses the Google Sign-In SDK. It is the Google library to install next to this one.
 
-[`@invertase/react-native-apple-authentication`](https://github.com/invertase/react-native-apple-authentication) is Sign in with Apple for React Native, including a separate Android module, `appleAuthAndroid`. Version 2.5.1 is Apache-2.0, copyright Invertase Limited. Use it when the app cannot take Expo SDK 58. The [migration page](/migration/invertase) is for apps that are leaving it.
+[`@invertase/react-native-apple-authentication`](https://github.com/invertase/react-native-apple-authentication) is Sign in with Apple for React Native, including a separate Android module, `appleAuthAndroid`. Version 2.5.1 is Apache-2.0, copyright Invertase Limited. Use it if your app can't use Expo Modules 2.0. The [migration page](/migration/invertase) is for apps that are leaving it.
 
 ## How we measured
 

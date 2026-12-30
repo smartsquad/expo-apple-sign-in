@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
 object AppleSignInCoordinator {
@@ -72,9 +73,19 @@ object AppleSignInCoordinator {
       }
       return request.result.await()
     } finally {
-      // The waiter can be cancelled before the activity reports its result.
-      pending.compareAndSet(request, null)
+      if (pending.compareAndSet(request, null)) {
+        request.result.cancel()
+      }
     }
+  }
+
+  internal fun onCancellation(id: String?, dismiss: () -> Unit): Boolean {
+    val request = pending.get()?.takeIf { it.id == id } ?: return false
+    // Cancellation can race with onCreate. A completed deferred invokes the handler immediately.
+    request.result.invokeOnCompletion { cause ->
+      if (cause is CancellationException) dismiss()
+    }
+    return request.result.isActive
   }
 
   internal fun finish(id: String?, result: Result<AppleCredentialRecord>) {

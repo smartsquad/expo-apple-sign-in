@@ -26,6 +26,8 @@ Android and web use Apple's web flow, which identifies the app by a Services ID 
 6. Under **Return URLs**, enter the full HTTPS URL that you will pass as `redirectUri`, for example `https://app.example.com/auth/callback`.
 7. Confirm the dialog, then save the Services ID.
 
+If you're based in the Republic of Korea, [Apple requires a server-to-server notification endpoint](https://developer.apple.com/news/?id=j9zukcr6) when you register or update a Services ID for Sign in with Apple. That endpoint receives account changes. The Return URL handles the sign-in itself.
+
 The Return URL must match `redirectUri` exactly. A Services ID can hold several Return URLs, so Android and web can use different ones. On web, the Return URL must also have the same origin as the page that starts sign-in; [Web](/setup/web) explains the rule. For web redirect mode (`webMode: 'redirect'` or `'auto'`), the Return URL is the route that answers Apple's POST, for example `https://app.example.com/auth/callback`, so that path must exist on your server. See [Answer Apple's POST](/setup/web#answer-apple-s-post).
 
 ::: warning No localhost

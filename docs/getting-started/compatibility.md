@@ -1,12 +1,14 @@
 # Compatibility
 
-`expo-apple-sign-in` runs on iOS, Android and web in Expo SDK 58 projects that use development builds or EAS Build. The table below shows which environments work and what each one needs, and the sections after it explain the SDK 58 limit and the browser behavior on web.
+Use SDK 58 for a stable Expo release. If you're trying the [SDK 59 beta](https://expo.dev/changelog/sdk-59-beta), check how your app builds for iOS. A new project can use a different build system from one you upgraded.
 
 ## Support table
 
 | Environment | Supported | Notes |
 | --- | --- | --- |
-| Expo SDK 58 | Yes | The only SDK the library targets. |
+| Expo SDK 58 | Yes | The example app and the release checks use SDK 58. |
+| Expo SDK 59 beta | Preview | Version 1.2.2 passed the Android and browser tests on Expo 59.0.7. The iOS app built with [both Swift Package Manager and CocoaPods](#swift-package-manager-and-cocoapods). |
+| Expo SDK 60 | Pending | The [compatibility checks](https://github.com/smartsquad/expo-apple-sign-in/blob/develop/CONTRIBUTING.md#test-another-expo-sdk) will run on SDK 60 once Expo publishes a matching package on npm. |
 | Expo SDK 57 and earlier | No | These SDKs lack the Expo Modules 2.0 API that the native code is written with. |
 | Expo Go | No | Expo Go cannot load the library's native module, `ExpoAppleSignIn`. |
 | Development builds | Yes | Build with `npx expo run:ios` or `npx expo run:android` after adding the config plugin. |
@@ -17,9 +19,13 @@
 
 Some behavior differs by platform. Only iOS reports a credential state and revocation: on Android and web, `AppleAuth.getCredentialState` always returns `'unknown'`, and `AppleAuth.addRevokeListener` returns a subscription whose listener never runs. Only iOS fills `middleName`, `namePrefix`, `nameSuffix`, and `nickname`, and the other platforms return `null` for them. iOS and Android run one sign-in at a time, so a second `signIn` call while the first is open rejects with `ERR_REQUEST_FAILED`.
 
-## Why only SDK 58
+## Swift Package Manager and CocoaPods
 
-The native modules are written with the Expo Modules 2.0 API that ships with SDK 58, and earlier SDKs do not support it. The Swift and Kotlin modules declare their functions with `@ExpoModule` and `@JS`, the Android build file turns on Modules 2.0 with `expoModule { v2 true }`, and Android registers the module through the Modules 2.0 generated module list. The iOS errors use the SDK 58 `Exception(name:description:code:)` initializer, which is how codes such as `ERR_REQUEST_CANCELED` reach JavaScript. The library has no code path for the older module API, so it cannot fall back on an earlier SDK.
+Check `ios.useCocoaPods` in your Expo app config. New projects created with the SDK 59 template set it to `false` and use Swift Package Manager. If you're upgrading an existing CocoaPods project, you can keep it on CocoaPods. Both paths use the same [config plugin](/setup/expo) and `AppleAuth.signIn()` call.
+
+Starting with version 1.2.2, `expo-apple-sign-in` includes `Package.swift` alongside its podspec. Both link Apple's `AuthenticationServices` framework. If prebuild stops at this package, see [Swift Package Manager skips the module](/reference/troubleshooting#swift-package-manager-skips-the-module).
+
+On SDK 59, use [Xcode with Swift 6.3 or later](https://docs.expo.dev/modules/v2/get-started/). Expo generates Swift code that names the module and class together, as in `ExpoAppleSignIn::ExpoAppleSignInModule`.
 
 ## Web browser notes
 
