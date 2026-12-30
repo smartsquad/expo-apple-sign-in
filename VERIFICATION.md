@@ -73,7 +73,9 @@ The first CI run failed on Node 22. The `glob` and `minimatch` overrides left ou
 
 All 200 Jest tests passed in shuffled order on Node 22, 24 and 26. The tests covered all 478 lines, 491 statements, 93 functions and 351 branches in the coverage report. Stryker tried 947 changes to the code. The tests caught 923, 11 timed out and 13 survived, for a mutation score of 98.63%. Z3 found no counterexample in the [ten models](./tests/invariants.smt2).
 
-The [SDK selection tests](./src/__tests__/sdk-compatibility.test.ts) simulate a registry that lists only patch and minor previews for an SDK. For example, npm rejects `60.0.1-canary.1` for the range `^60.0.0-0`. The check now reports the incompatible range before it tries to pack Expo. The selector and npm’s version matcher agreed on all 4,160 sample versions in a separate comparison.
+The [SDK selection tests](./src/__tests__/sdk-compatibility.test.ts) simulate a registry that lists only patch and minor previews for an SDK. For example, npm rejects `60.0.1-canary.1` for the range `^60.0.0-0`. If SDK 60 has only incompatible previews, the check reports the range and keeps SDK 59 in the matrix.
+
+A separate comparison covered 4,160 versions. For each of SDKs 59 and 60, it combined minor versions 0 through 12 with patch versions 0 through 31. Each combination ran as a stable release and with four suffixes, `-0`, `-beta.2`, `-canary-20261226-1a2b3c` and `-preview.1`. The selector and npm’s version matcher agreed on every case.
 
 Fresh apps on Expo 58.1.5 and 59.0.7 installed the archive. Each passed six sign-in tests and six redirect tests in Chromium. The docs passed 12 more browser tests.
 

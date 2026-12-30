@@ -43,7 +43,7 @@ Use an exact version such as `59.0.5` to reproduce a failure. Both iOS checks ru
 
 Run `npm run --silent test:sdk -- --matrix` to see the versions that npm can resolve for CI. On pull requests, pushes to `main` and manual runs, **validate** checks SDK 59 and adds SDK 60 when a matching package appears on npm. An explicit `npm run test:sdk -- 60` fails if npm can't resolve SDK 60. Tag builds keep the release checks on the locked SDK 58 dependencies.
 
-For example, `^60.0.0-0` accepts `60.0.0-canary.1` and stable releases like `60.0.1`. It excludes `60.0.1-canary.1` because [npm matches prereleases by their full version number](https://github.com/npm/node-semver#prerelease-tags). If Expo publishes only previews outside the range, the check stops and names the SDK and range to review.
+For example, `^60.0.0-0` accepts `60.0.0-canary.1` and stable releases like `60.0.1`. It excludes `60.0.1-canary.1` because [npm matches prereleases by their full version number](https://github.com/npm/node-semver#prerelease-tags). If all SDK 60 previews fall outside the range, CI warns you and still tests SDK 59. If SDK 59 itself has no matching build, the check fails.
 
 ## Verify
 

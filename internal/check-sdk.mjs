@@ -11,7 +11,11 @@ const [target, platform = 'export'] = process.argv.slice(2)
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'))
 
 if (target === '--matrix') {
-  const majors = sdkMatrix(JSON.parse(npm('.', 'view', 'expo', 'versions', '--json')))
+  const published = JSON.parse(npm('.', 'view', 'expo', 'versions', '--json'))
+  const majors = sdkMatrix(published, (reason) => {
+    // Keep the matrix on stdout valid JSON even when an optional SDK has no matching build.
+    console.warn(process.env.GITHUB_ACTIONS ? '::warning::' + reason : reason)
+  })
   // Pin all runners to the same archive even if a new beta ships between jobs.
   const versions = majors.map((major) => {
     const [expo] = JSON.parse(npm('.', 'pack', expoSpec(major), '--dry-run', '--json'))

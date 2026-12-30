@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - Extended the Expo peer range to include previews of 59.0.0 and 60.0.0 and explained which builds npm can install.
+- Kept SDK 59 checks running when a test registry listed only incompatible SDK 60 previews.
 - Closed the Android sign-in screen when its caller canceled the request, including when the activity was still starting.
 - Updated the SDK 58 example and documented both Apple private relay email domains.
 - Patched dependencies used by the docs and test tools and added an audit of both lockfiles to CI.

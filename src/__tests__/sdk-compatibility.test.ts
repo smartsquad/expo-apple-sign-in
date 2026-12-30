@@ -18,25 +18,26 @@ it('adds an eligible SDK 60 build once, regardless of publication order', () => 
   )
 })
 
-it('explains why patch and minor previews alone cannot satisfy the Expo peer range', () => {
+it('keeps the SDK 59 checks running when only incompatible SDK 60 previews exist', () => {
   return fc.assert(
-    fc.property(
-      fc.constantFrom(59, 60),
-      fc.nat({ max: 100 }),
-      fc.integer({ min: 1, max: 100 }),
-      (major, minor, patch) => {
-        const releases = [
-          major === 60 ? '59.0.7' : '60.0.0',
-          `${major}.${minor}.${patch}-canary-build`,
-          `${major}.${patch}.0-beta.1`,
-        ]
-        expect(() => sdkMatrix(releases)).toThrow(
-          `No Expo SDK ${major} build matches expo@^${major}.0.0-0`
-        )
-        expect(sdkMatrix([...releases, `${major}.0.0-preview.1`])).toEqual([59, 60])
-        expect(sdkMatrix([`${major}.${minor}.${patch}`, ...releases])).toEqual([59, 60])
-      }
-    )
+    fc.property(fc.nat({ max: 100 }), fc.integer({ min: 1, max: 100 }), (minor, patch) => {
+      const previews = (major: number) => [
+        `${major}.${minor}.${patch}-canary-build`,
+        `${major}.${patch}.0-beta.1`,
+      ]
+      const warn = jest.fn()
+      const releases = ['59.0.7', ...previews(60)]
+      expect(sdkMatrix(releases, warn)).toEqual([59])
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('No Expo SDK 60 build matches expo@^60.0.0-0')
+      )
+      expect(sdkMatrix([...releases, '60.0.0-preview.1'], warn)).toEqual([59, 60])
+      expect(sdkMatrix([`60.${minor}.${patch}`, ...releases], warn)).toEqual([59, 60])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(() => sdkMatrix([...previews(59), '60.0.0'])).toThrow(
+        'No Expo SDK 59 build matches expo@^59.0.0-0'
+      )
+    })
   )
 })
 

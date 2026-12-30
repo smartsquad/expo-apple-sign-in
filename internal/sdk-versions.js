@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const sdkBase = (major) => major + '.0.0'
 const expoSpec = (major) => 'expo@^' + sdkBase(major) + '-0'
 
-function sdkMatrix(versions) {
+function sdkMatrix(versions, warn = console.warn) {
   return [59, 60].filter((major) => {
     const releases = versions.filter((version) => version.startsWith(major + '.'))
     if (major === 60 && !releases.length) return false
@@ -11,12 +11,15 @@ function sdkMatrix(versions) {
 
     // npm only admits prereleases of the exact major.minor.patch named in the range.
     const base = sdkBase(major)
-    assert(
-      releases.some((version) => !version.includes('-') || version.startsWith(base + '-')),
-      `No Expo SDK ${major} build matches ${expoSpec(major)}. npm accepts stable ${major}.x releases and prereleases of ${base}.`
-    )
+    if (releases.some((version) => !version.includes('-') || version.startsWith(base + '-'))) {
+      return true
+    }
 
-    return true
+    const reason = `No Expo SDK ${major} build matches ${expoSpec(major)}. npm accepts stable ${major}.x releases and prereleases of ${base}.`
+    assert(major !== 59, reason)
+    warn(reason)
+
+    return false
   })
 }
 
